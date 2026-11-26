@@ -534,13 +534,14 @@ twists bottom to top, residual and strain in aligned columns; the shipped exampl
 | 1 000 | 28 | 382 | 111 | 25 s (4 processes) | — |
 | 10 000 | 274 | 14 182 | 3 891 | 58 s | 0.4 GB |
 | 20 000 | 554 | 50 222 | 13 908 | 4 min | 0.9 GB |
-| 40 000 | 1 098 | 138 182 | 39 178 | 15 min | 2.7 GB |
-| 80 000 | 2 206 | 359 666 | 105 292 | 1.4 h | 10.2 GB |
+| 40 000 | 1 098 | 143 358 | 39 288 | 14 min | 2.7 GB |
+| 80 000 | 2 206 | ≥ 359 666 | ≥ 105 292 | 1.4 h | 10.2 GB |
 
-In the 20 000–80 000 runs the prototype's stop rule ended some searches before they covered
-the budget (§10.1): 404, 886 and 2 936 of 0.3, 1.2 and 4.9 million. At 20 000 atoms this lost
-nothing (the package, which always covers the budget, finds exactly the same stacks); the
-80 000 count is unchecked until it is re-run.
+The 40 000 row is from the package (§10.1). The prototype's stop rule ended some searches
+before they covered the budget (404, 886 and 2 936 of 0.3, 1.2 and 4.9 million searches at
+20 000, 40 000 and 80 000 atoms): at 20 000 atoms this lost nothing, at 40 000 it lost 5 176
+stacks (138 182 instead of 143 358; 39 178 instead of 39 288 distinct), all of 23 000–40 000
+atoms. The 80 000 counts are therefore lower bounds until that run is repeated.
 Time, memory and disk grow ~4× per doubling of the budget; 1 million atoms would need about
 1.7 TB of memory as written (every candidate is held in memory) — streaming candidates to the
 SQLite index would be the next step. The count of bilayer twists agrees with the closed form
@@ -618,9 +619,12 @@ within the budget can need longer vectors. With its default round-1 box (`--roun
 `--round1-start 1000`, which scanned every budget box in one go, so it is complete (the 382
 are reproduced exactly), as are the 5 000 and 10 000 runs (no early stops). The 20 000, 40 000
 and 80 000 runs had 404, 886 and 2 936 early stops (of 0.3, 1.2 and 4.9 million searches); at
-20 000 atoms the package finds exactly the same 50 222 stacks (13 908 distinct), so in practice
-nothing was lost there. The 80 000 run will be re-run as the benchmark of step 2. In the
-package a budget always means "every cell within the budget".
+20 000 atoms the package finds exactly the same 50 222 stacks (13 908 distinct): nothing lost.
+At 40 000 atoms it finds 143 358 stacks (39 288 distinct) where the prototype found 138 182
+(39 178): 5 176 missed, all of 23 000–40 000 atoms, many of them the flipped or mirrored partner
+of a stack it did find; nothing the prototype found is missing. The 80 000 run will be re-run
+as the benchmark of step 2. In the package a budget always means "every cell within the
+budget".
 
 **Records.** Each record of an adaptive search has `search_box: {nmin, nmax, stopped_by}`
 (schema version 4; older recipes load with `search_box: null`). It is not part of the id: the
@@ -642,6 +646,8 @@ them with each of 75 076 round-2 tasks made round 2 three times slower (63 s ins
   identical ids; rounds 1/2/3 take 0.9/19.9/29.1 s on 18 processes (prototype 1.1/20.6/32.4 s);
 - 20 000 atoms: the same 50 222 stacks (same atoms and twists; ids differ from that prototype
   run only because it used dtol 5e-4), 3.4 min, 0.8 GB;
+- 40 000 atoms: 143 358 stacks, every one the prototype found plus 5 176 it missed; 13.8 min
+  (round 2: 504 s for 1.2 million searches, round 3: 307 s), 2.7 GB;
 - smallest mode equals a fixed box of the size it reached, and finds the same smallest cell
   as a much larger box; budget mode finds exactly the cells of a much larger box within the
   budget, for equal-sided (60°) and rectangular (90° on a hexagonal lattice) cells;
