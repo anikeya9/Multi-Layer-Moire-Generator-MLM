@@ -25,15 +25,22 @@ Two options lift limits of ``match.scan`` (both off by default, i.e. identical r
 
 from __future__ import annotations
 
-from typing import Any, Optional, Sequence
+from typing import Any, Optional, Sequence, Union
 
 import numpy as np
 import polars as pl
 
 from MLM.match import filtermatches
 
-#: Angles solved per NumPy call; bounds memory to ~ chunk x 2 x (lattice points) floats.
+#: Angles solved per NumPy call (at most); bounds memory to ~ chunk x 2 x (lattice points) floats.
 ANGLE_CHUNK = 256
+
+#: Angles in degrees: a list or a 1-D array.
+Angles = Union[Sequence[float], np.ndarray]
+
+#: Upper bound on (angles x lattice points) per NumPy call, so that large boxes use
+#: smaller angle chunks (~100 MB of temporaries) instead of ``ANGLE_CHUNK`` x P.
+CHUNK_ELEMENTS = 2_000_000
 
 
 def lattice_points(nmin: int, nmax: int, include_axes: bool = False) -> np.ndarray:
@@ -45,16 +52,50 @@ def lattice_points(nmin: int, nmax: int, include_axes: bool = False) -> np.ndarr
     >>> lattice_points(-1, 2).tolist()
     [[-1, -1, 1, 1], [-1, 1, -1, 1]]
     """
-    points = []
-    for x in range(nmin, nmax):
-        for y in range(nmin, nmax):
-            if include_axes:
-                if x == 0 and y == 0:
-                    continue
-            elif x == 0 or y == 0:
-                continue
-            points.append([x, y])
-    return np.array(points, dtype=np.int64).T
+    axis = np.arange(nmin, nmax, dtype=np.int64)
+    grid_x, grid_y = np.meshgrid(axis, axis, indexing="ij")  # x outer, y inner, like the loops of match.scan
+    x, y = grid_x.ravel(), grid_y.ravel()
+    keep = (x != 0) | (y != 0) if include_axes else (x != 0) & (y != 0)
+    return np.vstack([x[keep], y[keep]]).reshape(2, -1)
+
+
+def shell_points(box: tuple[int, int], inner: Optional[tuple[int, int]] = None,
+                 include_axes: bool = False) -> np.ndarray:
+    """Points of the box ``range(*box)``² that are not in ``range(*inner)``² (2 x P).
+
+    Used to grow a search in shells: scanning ``box`` = (-20, 20) with ``inner`` = (-10, 10)
+    after the box (-10, 10) covers (-20, 20) exactly once.
+
+    >>> shell_points((-2, 2), (-1, 1)).shape[1], lattice_points(-2, 2).shape[1]
+    (8, 9)
+    """
+    points = lattice_points(box[0], box[1], include_axes)
+    if inner is None:
+        return points
+    inside = np.all((points >= inner[0]) & (points < inner[1]), axis=0)
+    return points[:, ~inside]
+
+
+def sort_key(row: dict[str, Any]) -> tuple[int, int, int]:
+    """Order of the matches of one angle: by |n| (exact, integer), then n1, n2.
+
+    This is the order of ``match.scan`` (sorted by |n|, stable over its x-outer/y-inner
+    loop), so capping a union of shells with it gives the same matches as one big box.
+    """
+    n1, n2 = int(row["n1"]), int(row["n2"])
+    return n1 * n1 + n2 * n2, n1, n2
+
+
+def cap_per_angle(rows: list[dict[str, Any]], cap: Optional[int]) -> list[dict[str, Any]]:
+    """The ``cap`` first matches (:func:`sort_key`) of every angle, angles in increasing order."""
+    by_angle: dict[float, list[dict[str, Any]]] = {}
+    for row in rows:
+        by_angle.setdefault(row["angle"], []).append(row)
+    out: list[dict[str, Any]] = []
+    for angle in sorted(by_angle):
+        matches = sorted(by_angle[angle], key=sort_key)
+        out.extend(matches if cap is None else matches[:cap])
+    return out
 
 
 def _rotation_stack(angles_deg: np.ndarray) -> np.ndarray:
@@ -70,7 +111,7 @@ def _rotation_stack(angles_deg: np.ndarray) -> np.ndarray:
 def scan_angles(
     A: np.ndarray,
     G: np.ndarray,
-    angles: Sequence[float],
+    angles: Angles,
     tol: float,
     nmin: int,
     nmax: int,
@@ -85,12 +126,31 @@ def scan_angles(
     (``relative_tol = 0``: exactly ``match.scan``'s criterion). A strain ε moves the
     upper coordinates by about ε·|m|, so strained searches use ``relative_tol ≈ ε``.
     """
-    points = lattice_points(nmin, nmax, include_axes)
-    lower_points = A @ points  # all lower lattice points, Cartesian (2 x P)
+    return scan_points(A, G, angles, tol, lattice_points(nmin, nmax, include_axes), max_per_angle, relative_tol)
+
+
+def scan_points(
+    A: np.ndarray,
+    G: np.ndarray,
+    angles: Angles,
+    tol: float,
+    points: np.ndarray,
+    max_per_angle: Optional[int] = 25,
+    relative_tol: float = 0.0,
+) -> list[dict[str, Any]]:
+    """:func:`scan_angles` for a given set of lower lattice points (2 x P integers).
+
+    The points must be in :func:`lattice_points` order (any subset of it, e.g. a shell)
+    for the per-angle cap to pick the same matches as ``match.scan`` would.
+    """
     all_angles = np.asarray(angles, dtype=float)
     rows: list[dict[str, Any]] = []
-    for start in range(0, len(all_angles), ANGLE_CHUNK):
-        chunk = all_angles[start:start + ANGLE_CHUNK]
+    if points.shape[1] == 0 or len(all_angles) == 0:
+        return rows
+    lower_points = A @ points  # all lower lattice points, Cartesian (2 x P)
+    chunk_size = max(1, min(ANGLE_CHUNK, CHUNK_ELEMENTS // points.shape[1]))
+    for start in range(0, len(all_angles), chunk_size):
+        chunk = all_angles[start:start + chunk_size]
         B = _rotation_stack(chunk) @ G  # rotated upper lattice for every angle (T, 2, 2)
         targets = np.broadcast_to(lower_points, (len(chunk),) + lower_points.shape)
         solution = np.linalg.solve(B, targets)  # coordinates in the rotated upper basis

@@ -8,6 +8,7 @@ Every code example below has been run on the branch it is written for.
 - [1. Getting a branch and installing it](#1-getting-a-branch-and-installing-it)
 - [Part A — the YAML workflow and heterostrain (both branches)](#part-a--the-yaml-workflow-and-heterostrain-both-branches)
 - [Part B — what `quality-improvements` adds](#part-b--what-quality-improvements-adds)
+- [Part C — `algorithm-updates` (v0.3, in progress)](#part-c--algorithm-updates-v03-in-progress)
 - [2. Moving between branches](#2-moving-between-branches)
 - [3. Troubleshooting](#3-troubleshooting)
 - [4. Cheat sheet](#4-cheat-sheet)
@@ -412,14 +413,14 @@ POSCAR has its atoms 5.8523 Å above z = 0, so `--gap -2.5023` puts the sheets 3
 Larger budgets (the run behind these files; see `docs/IMPLEMENTATION_NOTES.md` §9.6):
 
 ```bash
-python dev/graphene_5layer_deep_search.py --quick                       # 1000 atoms, ~20 s
-python dev/graphene_5layer_deep_search.py --max-atoms 80000 --round1-start 1000 \
-       --run-dir runs/graphene_5layer_80k --write-top 200                # 359 666 stacks, 1.4 h, 10 GB
-python dev/graphene_5layer_deep_search.py --run-dir runs/graphene_5layer_80k --write-below 1000
+python dev/graphene_5layer_deep_search.py --quick                       # 1000 atoms, ~10 s
+python dev/graphene_5layer_deep_search.py --max-atoms 20000 \
+       --run-dir runs/graphene_5layer_20k --write-top 200                # 50 222 stacks, 3.5 min, 0.8 GB
+python dev/graphene_5layer_deep_search.py --run-dir runs/graphene_5layer_20k --write-below 1000
 ```
 
-The script tests only the exact commensurate graphene twists (closed form) and grows the
-search range in shells; time and memory grow ~4× per doubling of the atom budget.
+The script tests only the exact commensurate graphene twists (closed form) and sizes every
+search's n range to the atom budget (Part C); time and memory grow ~4× per doubling of the budget.
 
 ### B8. Checks on every written structure
 
@@ -433,6 +434,50 @@ OVITO, and works for strained layers and heterostructures too.
 ```bash
 mlm check examples/runs/graphene_5layer graphene_5_21.79_21.79_38.21_38.21_cf1352 --gap -2.5023
 ```
+
+---
+
+## Part C — `algorithm-updates` (v0.3, in progress)
+
+### C1. Atom budget, adaptive n range, exact twists
+
+Instead of guessing `nmin`/`nmax` per round, give an atom budget and let every search size
+its own range. In a stack spec:
+
+```yaml
+search:
+  default: {degmin: 0.5, degmax: 59.5, goodangles: [60.0], include_axes: true,
+            n_step: 10, n_limit: 400}          # grow the n range per search, never past |n| <= 400
+max_atoms: 5000                                # atoms of the final stack (top level of the spec)
+```
+
+In Python:
+
+```python
+from MLM.commensurate import hexagonal_twists
+from MLM.search import Filters, SearchParams, SearchSchedule, build_stack
+from MLM.structure import MoireStructure
+
+graphene = MoireStructure.from_poscar("moire_structures/graphene/graphene_monolayer.vasp", "graphene")
+params = SearchParams(degmin=0.5, degmax=59.5, goodangles=(60.0,), include_axes=True,
+                      n_step=10, n_limit=400, dtol=1e-6,
+                      twists=tuple(hexagonal_twists(500, 0.5, 59.5)))   # exact twists, ≤ 500 cells/layer
+filters = Filters(max_residual=1e-3, max_layer_residual=1e-3)
+if __name__ == "__main__":   # needed in a script when workers > 1
+    result = build_stack([graphene] * 5, SearchSchedule(params), filters, max_atoms=5000,
+                         run_dir="runs/g5", workers=4)
+    print(len(result.final))   # 3612 five-layer stacks
+```
+
+- With `max_atoms` every cell within the budget is found, in every round (the final cell
+  contains every block below it, so the budget bounds them all).
+- Without a budget, `n_step` grows the range from `nmin`/`nmax` until the smallest cell is
+  certain.
+- `twists` tests only the listed twists instead of the grid. For identical hexagonal layers
+  `hexagonal_twists` gives the exact ones: the same structures as a fine grid, much faster.
+  Use `dtol=1e-6` with them.
+- Each record says how far its search went: `mlm show RUN ID` → `search_box: {nmin, nmax,
+  stopped_by}`. `stopped_by: n_limit` means the range hit `n_limit` before it was complete.
 
 ---
 
@@ -487,7 +532,8 @@ on `with-straining` use `python -m MLM` instead of `mlm`.)
 | `MoireStructure.from_poscar(path, label)` | a layer |
 | `SearchParams(...)`, `SearchSchedule(default, rounds={}, interfaces={})` | what to search |
 | `Filters(max_residual=, max_layer_residual=, max_strain_energy=)` | what to keep |
-| `build_stack(layers, schedule, filters, run_dir=, strain_limits=, elastic=, workers=, resume=, dry_run=)` | run a job |
+| `build_stack(layers, schedule, filters, run_dir=, strain_limits=, elastic=, workers=, resume=, dry_run=, max_atoms=)` | run a job |
+| `SearchParams(n_step=, n_limit=, max_cell_area=, twists=)`, `hexagonal_twists(max_cells)` | adaptive range, budget, exact twists (`algorithm-updates`) |
 | `run_stack_spec("spec.yaml")` | run a stack spec |
 | `load_index`, `find`, `get`, `lineage` | jump to structures |
 | `write_structure(run_dir, id, fmt=, shifts=, poisson_ratios=)`, `check_structure(...)` | build and check atoms |

@@ -34,4 +34,5 @@ layer_strains:
 - - [0.0, 0.0]
   - [0.0, 0.0]
 strain_energy: null
-schema_version: 3
+search_box: {nmin: -3, nmax: 4, stopped_by: budget}
+schema_version: 4

@@ -67,6 +67,7 @@ SCHEMA_KEYS: tuple[str, ...] = (
     "coefficients",
     "layer_strains",
     "strain_energy",
+    "search_box",
     "schema_version",
 )
 
@@ -76,7 +77,8 @@ SCHEMA_KEYS: tuple[str, ...] = (
 #: - 1: the original schema (no ``layer_strains``, no ``schema_version`` key)
 #: - 2: ``layer_strains`` (heterostrain) and ``schema_version`` added
 #: - 3: ``strain_energy`` (meV/Å², from per-layer elastic constants) added
-SCHEMA_VERSION = 3
+#: - 4: ``search_box`` (n range an adaptive search reached, and why it stopped) added
+SCHEMA_VERSION = 4
 
 #: Number of hex characters of the sha1 hash used in the id.
 HASH_LENGTH = 6
@@ -138,7 +140,7 @@ def migrate_record(data: dict[str, Any]) -> dict[str, Any]:
     one version; the input dict is not modified.
 
     >>> migrate_record({"n_layers": 1})["layer_strains"], migrate_record({"n_layers": 1})["schema_version"]
-    ([[[0.0, 0.0], [0.0, 0.0]]], 3)
+    ([[[0.0, 0.0], [0.0, 0.0]]], 4)
     """
     data = dict(data)
     version = int(data.get("schema_version", 1))
@@ -151,6 +153,9 @@ def migrate_record(data: dict[str, Any]) -> dict[str, Any]:
     if version < 3:  # 2 -> 3: strain_energy added (unknown = null)
         data.setdefault("strain_energy", None)
         version = 3
+    if version < 4:  # 3 -> 4: search_box added (fixed-box search = null)
+        data.setdefault("search_box", None)
+        version = 4
     data["schema_version"] = version
     return data
 
@@ -266,6 +271,7 @@ class MoireStructure:
     coefficients: Optional[dict[str, list[list[int]]]] = None
     layer_strains: list[list[list[float]]] = field(default_factory=list)
     strain_energy: Optional[float] = None
+    search_box: Optional[dict[str, Any]] = None
     id: str = ""
 
     def __post_init__(self) -> None:
@@ -390,6 +396,7 @@ class MoireStructure:
             "coefficients": self.coefficients,
             "layer_strains": [[list(row) for row in tensor] for tensor in self.layer_strains],
             "strain_energy": None if self.strain_energy is None else float(self.strain_energy),
+            "search_box": None if self.search_box is None else dict(self.search_box),
             "schema_version": SCHEMA_VERSION,
         }
         return _to_builtin(data)
@@ -421,10 +428,12 @@ class MoireStructure:
           The YAML file itself keeps full precision.
         - ``layer_strains`` is left out when every layer is unstrained, so recipes
           without strain keep the ids they had before strain support was added.
+        - ``search_box`` is left out: the same cell found with a larger n range keeps its id.
         """
         content = _rounded_for_hash(self.to_dict())
         content.pop("id")
         content.pop("schema_version")  # file-format metadata, not content: ids survive upgrades
+        content.pop("search_box")  # how the search ran, not what it found: same cell, same id
         if not self.is_strained:
             content.pop("layer_strains")
         if content.get("strain_energy") is None:  # only hashed when known: older ids unchanged

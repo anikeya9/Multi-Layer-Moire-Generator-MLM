@@ -113,14 +113,18 @@ def test_schema_version_written_and_old_files_migrate(bto_root, tmp_path):
     from MLM.structure import SCHEMA_VERSION, migrate_record
 
     data = yaml.safe_load(bto_root.to_yaml(tmp_path).read_text())
-    assert data["schema_version"] == SCHEMA_VERSION == 3
-    old = {key: value for key, value in data.items() if key not in ("schema_version", "layer_strains", "strain_energy")}
+    assert data["schema_version"] == SCHEMA_VERSION == 4
+    old = {key: value for key, value in data.items()
+           if key not in ("schema_version", "layer_strains", "strain_energy", "search_box")}
     migrated = migrate_record(old)
-    assert migrated["schema_version"] == 3 and migrated["layer_strains"] == [[[0.0, 0.0], [0.0, 0.0]]]
-    assert migrated["strain_energy"] is None
+    assert migrated["schema_version"] == 4 and migrated["layer_strains"] == [[[0.0, 0.0], [0.0, 0.0]]]
+    assert migrated["strain_energy"] is None and migrated["search_box"] is None
     version_2 = dict(data, schema_version=2)
-    del version_2["strain_energy"]
+    del version_2["strain_energy"], version_2["search_box"]
     assert migrate_record(version_2)["strain_energy"] is None
+    version_3 = dict(data, schema_version=3)
+    del version_3["search_box"]
+    assert migrate_record(version_3)["search_box"] is None
     assert MoireStructure.from_dict(old) == bto_root  # a version-1 file loads unchanged
     assert MoireStructure.from_dict(old).id == bto_root.id
     with pytest.raises(ValueError):

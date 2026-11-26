@@ -513,7 +513,8 @@ ascending or descending), filter by maximum atoms and by twists the stack must c
 twists bottom to top, residual and strain in aligned columns; the shipped example runs
 (`examples/runs/*`) appear next to your own runs.
 
-**The search** (`dev/graphene_5layer_deep_search.py`, a prototype on top of `build_stack`):
+**The search** (`dev/graphene_5layer_deep_search.py`; written as a prototype on top of
+`build_stack`, now package functionality — see §10.1):
 
 - every interface may take any twist in 0.5–59.5° (graphene repeats every 60°);
 - an **atom budget** bounds the final cell; the final cell is a supercell of every block
@@ -536,6 +537,10 @@ twists bottom to top, residual and strain in aligned columns; the shipped exampl
 | 40 000 | 1 098 | 138 182 | 39 178 | 15 min | 2.7 GB |
 | 80 000 | 2 206 | 359 666 | 105 292 | 1.4 h | 10.2 GB |
 
+In the 20 000–80 000 runs the prototype's stop rule ended some searches before they covered
+the budget (§10.1): 404, 886 and 2 936 of 0.3, 1.2 and 4.9 million. At 20 000 atoms this lost
+nothing (the package, which always covers the budget, finds exactly the same stacks); the
+80 000 count is unchecked until it is re-run.
 Time, memory and disk grow ~4× per doubling of the budget; 1 million atoms would need about
 1.7 TB of memory as written (every candidate is held in memory) — streaming candidates to the
 SQLite index would be the next step. The count of bilayer twists agrees with the closed form
@@ -559,3 +564,92 @@ have four different interface twists (smallest 490 atoms: 16.426°, 43.574°, 38
 - Background GUI runs printed nothing (`with output:` does not capture from threads) →
   `Output.append_stdout`, and the results plot is a PNG `Image` widget.
 - CI's newer NumPy/ASE stubs found 6 typing issues that the local versions did not.
+
+## 10. Algorithm updates (branch `algorithm-updates`, v0.3)
+
+Planned order: (1) adaptive n range in the package, (2) batching + closed-form inverse,
+(3) streaming candidates to SQLite, (4) flip/mirror duplicates removed before searching,
+(5) analytical fast path for same-lattice hexagonal and square stacks, (6) coarse grid +
+refinement, (7) pipelined rounds (if still worth it), (8) GPU test; then GUI hosting, ELN
+export, a local help assistant, OPTIMADE/atomate2. Each step is checked against the
+previous results before the next one starts.
+
+### 10.1 Step 1 — adaptive n range, atom budget and exact twists in the package
+
+New `SearchParams` fields (fast scanner; all `None` by default = unchanged behaviour):
+
+| field | meaning |
+|---|---|
+| `n_step`, `n_limit` | grow the n range per search instead of one fixed box; given together |
+| `max_cell_area` | Å²; larger cells are not candidates (and bound the n range) |
+| `twists` | test exactly these twists instead of the `degmin:degstep:degmax` grid |
+
+`build_stack(..., max_atoms=N)` (spec key `max_atoms:`) turns an atom budget of the final
+stack into `max_cell_area` = N / (atoms per Å² of all layers) for every round — valid because
+the final cell is a supercell of every block below it. `MLM.commensurate.hexagonal_twists`
+gives the exact bilayer twists of identical hexagonal layers in closed form.
+
+**Two stop rules.** A lattice point with max|nᵢ| ≥ m is at least m·h long (h = |det A| /
+max|aᵢ|), so every cell that uses a point outside the scanned box has an area of at least
+B(m) = m·h · s · sin γ, where s is the length of the cell's other vector and γ the good angle.
+
+- *Budget* (`max_cell_area` set): the box is the smallest one with B(m) > budget, sized per
+  search (round 3 of five-layer graphene scans boxes like −2…3). Every cell within the
+  budget is found; `stopped_by: budget`.
+- *Smallest* (no budget): start at `nmin`/`nmax`, add shells of `n_step` (only new points are
+  scanned; raw matches of all shells are kept, so a cell may combine vectors of different
+  shells; the per-angle cap applies to the union) until B(m) exceeds the smallest cell found;
+  `stopped_by: smallest`.
+- `stopped_by: n_limit` means the box reached `n_limit` first (larger cells may be missing);
+  a strained search keeps its fixed box (`fixed (strained)`).
+
+**The bound on the other vector.** `match.filtermatches` checks only the angle between the
+two vectors, not their lengths, so in general s ≥ the shortest lattice vector. When both
+lattices are hexagonal (or both square), the good angles are 60°/120° (90°) and supercells
+are dropped, the cells kept have equal sides (a 60° cell with sides a, b has area √3/2·ab; a
+primitive one of the shared hexagonal lattice needs ab = c² with a, b ≥ c, so a = b), and
+s ≥ m·h — a much smaller box. `cells_have_equal_sides` decides which bound applies; lengths
+get a 2 % margin for grid twists. Both cases are tested against a much larger fixed box.
+
+**Found on the way: the prototype could stop too early.** The prototype stopped a search as
+soon as the smallest cell found was certain, *also* with a budget — but cells at other twists
+within the budget can need longer vectors. With its default round-1 box (`--round1-start
+10`) the 1000-atom search gives 278 stacks instead of 382. The shipped example used
+`--round1-start 1000`, which scanned every budget box in one go, so it is complete (the 382
+are reproduced exactly), as are the 5 000 and 10 000 runs (no early stops). The 20 000, 40 000
+and 80 000 runs had 404, 886 and 2 936 early stops (of 0.3, 1.2 and 4.9 million searches); at
+20 000 atoms the package finds exactly the same 50 222 stacks (13 908 distinct), so in practice
+nothing was lost there. The 80 000 run will be re-run as the benchmark of step 2. In the
+package a budget always means "every cell within the budget".
+
+**Records.** Each record of an adaptive search has `search_box: {nmin, nmax, stopped_by}`
+(schema version 4; older recipes load with `search_box: null`). It is not part of the id: the
+same cell found with a larger box keeps its id. Unset new parameters are left out of
+`stack_spec.yaml`, so runs made before can still be resumed.
+
+**Workers.** The settings every search of a step shares (params, search dirs, strain limits,
+elastic constants) now reach each worker process once, through the pool initializer, instead
+of with every task. With exact twists the params are ~2.9 kB (0.4 kB without), and sending
+them with each of 75 076 round-2 tasks made round 2 three times slower (63 s instead of 20 s).
+
+**Checks** (`tests/test_adaptive.py`, 20 tests; 191 in total):
+
+- the package alone reproduces `examples/runs/graphene_5layer` exactly: all 553 records of
+  every level (rejected ones too) have the same ids; the 111 VASP files, `summary_5layer.csv`
+  and `index.csv` are byte-identical when regenerated; `mlm run` on the saved
+  `stack_spec.yaml` reproduces the run;
+- 10 000 atoms: the same 14 182 stacks (3 891 distinct) as the exact-twist prototype run,
+  identical ids; rounds 1/2/3 take 0.9/19.9/29.1 s on 18 processes (prototype 1.1/20.6/32.4 s);
+- 20 000 atoms: the same 50 222 stacks (same atoms and twists; ids differ from that prototype
+  run only because it used dtol 5e-4), 3.4 min, 0.8 GB;
+- smallest mode equals a fixed box of the size it reached, and finds the same smallest cell
+  as a much larger box; budget mode finds exactly the cells of a much larger box within the
+  budget, for equal-sided (60°) and rectangular (90° on a hexagonal lattice) cells;
+- `lattice_points` (now vectorised, 0.005 s for |n| ≤ 200) gives the same points in the same
+  order as the loop of `match.scan`; shells cover a box exactly once; capping a union of
+  shells gives the same matches as capping one box.
+
+The example run directory no longer holds `shells.tsv`, `twists.json` and
+`deep_search_config.json`: `stack_spec.yaml` now records the whole job (twists, `n_step`,
+`n_limit`, `max_atoms`), and every record its `search_box`.
+
