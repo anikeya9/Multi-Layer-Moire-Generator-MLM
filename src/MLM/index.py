@@ -109,6 +109,14 @@ def index_row(record: MoireStructure, round_number: int, passed_filter: bool, pa
     }
 
 
+def prepare_row(record: MoireStructure, search_dirs: Sequence[PathLike]) -> dict:
+    """:func:`index_row` of a record stored in a run directory whose ``search_dirs`` are given
+    (:meth:`RunStore.prepare_row`), without ``round`` and ``passed_filter``."""
+    row = index_row(record, 0, False, f"{YAML_DIRNAME}/{record.id}.yaml", search_dirs)
+    del row["round"], row["passed_filter"]
+    return row
+
+
 @dataclass
 class RunStore:
     """Writes recipes into a run directory and keeps the index rows in memory.
@@ -123,6 +131,7 @@ class RunStore:
     run_dir: Path
     rows: dict[str, dict] = field(default_factory=dict)
     index_format: str = "csv"
+    _dirs: Optional[list[Path]] = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         self.run_dir = Path(self.run_dir)
@@ -130,23 +139,38 @@ class RunStore:
             raise ValueError(f"index_format must be one of {INDEX_FORMATS}, got {self.index_format!r}")
         (self.run_dir / YAML_DIRNAME).mkdir(parents=True, exist_ok=True)
 
-    def add(self, record: MoireStructure, round_number: int, passed_filter: bool) -> Path:
+    def add(self, record: MoireStructure, round_number: int, passed_filter: bool,
+            yaml_text: Optional[str] = None, row: Optional[dict] = None) -> Path:
         """Write ``record``'s YAML (if new) and remember its index row.
 
         The same recipe can be produced more than once (e.g. the bilayers (1,2)
         and (3,4) of a homo-4-layer are identical): it is stored once, keeping
         the first round it appeared in.
+
+        ``yaml_text`` and ``row``: the recipe text and the index row, if already made
+        (:meth:`MoireStructure.to_yaml_text`, :meth:`prepare_row`; search workers make
+        both, so that the main process only writes files).
         """
-        path = record.to_yaml(self.run_dir / YAML_DIRNAME)
+        directory = self.run_dir / YAML_DIRNAME
+        path = directory / f"{record.id}.yaml"
+        if record.id not in self.rows or not path.exists():
+            record.to_yaml(directory, yaml_text)
         if record.id not in self.rows:
-            relative = path.relative_to(self.run_dir).as_posix()
-            self.rows[record.id] = index_row(record, round_number, passed_filter, relative, self._search_dirs())
+            row = dict(row) if row is not None else self.prepare_row(record)
+            row.update({"round": round_number, "passed_filter": bool(passed_filter)})
+            self.rows[record.id] = row
         return path
+
+    def prepare_row(self, record: MoireStructure) -> dict:
+        """``record``'s index row without ``round`` and ``passed_filter`` (set by :meth:`add`)."""
+        return prepare_row(record, self._search_dirs())
 
     def _search_dirs(self) -> list[Path]:
         """The run directory and its ancestors (recipes store paths relative to the repository)."""
-        run_dir = self.run_dir.resolve()
-        return [run_dir, *run_dir.parents]
+        if self._dirs is None:  # once per store: resolving the path for every record was slow
+            run_dir = self.run_dir.resolve()
+            self._dirs = [run_dir, *run_dir.parents]
+        return self._dirs
 
     def load_existing(self) -> None:
         """Start from the rows of an existing index (used when resuming a run)."""

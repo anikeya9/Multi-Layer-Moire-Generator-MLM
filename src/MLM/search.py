@@ -22,22 +22,25 @@ Layout of this file
 
 from __future__ import annotations
 
+import math
 import multiprocessing
 import os
+import pickle
+import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import asdict, dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence, Union
 
 import numpy as np
-import polars as pl
 import yaml
 
 from MLM import fastscan
-from MLM.index import SPEC_FILENAME, RunStore, get
-from MLM.match import filtermatches, run_and_filter
+from MLM.index import SPEC_FILENAME, RunStore, get, prepare_row
+from MLM.match import run_and_filter
 from MLM.runinfo import RunInfo
 from MLM.strain import STRAIN_MODES, Elastic, fit_strain, scan_tolerance, strain_energy, strain_magnitude
 from MLM.structure import MoireStructure, PathLike, read_primitive
@@ -341,8 +344,9 @@ class CellMatch:
 
     @property
     def index(self) -> int:
-        """|det(lower_coeffs)|: cell area in units of the lower block's cell area."""
-        return int(round(abs(np.linalg.det(self.lower_coeffs))))
+        """|det(lower_coeffs)|: cell area in units of the lower block's cell area (exact, integers)."""
+        (a, b), (c, d) = self.lower_coeffs.tolist()
+        return abs(int(a) * int(d) - int(b) * int(c))
 
     @property
     def lattice_key(self) -> tuple[int, ...]:
@@ -498,7 +502,13 @@ def lattice_rotation_order(lattice_vectors: np.ndarray, tol: float = 1e-4) -> in
     >>> lattice_rotation_order(np.eye(2)), lattice_rotation_order(np.array([[1.0, 0.0], [0.5, 3 ** 0.5 / 2]]))
     (4, 6)
     """
-    basis = np.asarray(lattice_vectors, dtype=float).T  # columns
+    vectors = np.ascontiguousarray(lattice_vectors, dtype=float)
+    return _rotation_order(vectors.tobytes(), vectors.shape, tol)  # cached: called for every search
+
+
+@lru_cache(maxsize=4096)
+def _rotation_order(raw: bytes, shape: tuple[int, ...], tol: float) -> int:
+    basis = np.frombuffer(raw).reshape(shape).T  # columns
     for order in (6, 4, 3):
         rotated = rotation_matrix_2d(360.0 / order) @ basis
         coordinates = np.linalg.solve(basis, rotated)
@@ -780,7 +790,7 @@ def find_candidates(
         if params.n_step is None or strained:
             points = fastscan.lattice_points(params.nmin, params.nmax, params.include_axes)
             rows = fastscan.scan_points(lower.lattice_vectors.T, upper.lattice_vectors.T, params.angles_for(lower),
-                                        tolerance, points, cap, relative)
+                                        tolerance, points, cap, relative, inverse=True)
             results = _filter_rows(lower, rows, params.goodangles)
             if params.n_step is not None:  # adaptive range is for rigid searches; strained ones keep the box
                 search_box = {"nmin": params.nmin, "nmax": params.nmax, "stopped_by": "fixed (strained)"}
@@ -811,12 +821,12 @@ BOUND_MARGIN = 1.02
 
 def _filter_rows(lower: MoireStructure, rows: list[dict[str, Any]],
                  goodangles: Sequence[float]) -> list[dict[str, Any]]:
-    """Raw matches -> ``run_and_filter`` results (``match.filtermatches`` per good angle)."""
+    """Raw matches -> ``run_and_filter`` results (``match.filtermatches`` per good angle;
+    :func:`fastscan.filter_rows` gives the same output without building a DataFrame)."""
     if not rows:
         return []
     a1, a2 = lower.lattice_vectors
-    table = pl.DataFrame(rows)
-    return [{"goodangle": good, "results": filtermatches(a1, a2, table, good)} for good in goodangles]
+    return [{"goodangle": good, "results": fastscan.filter_rows(a1, a2, rows, good)} for good in goodangles]
 
 
 def shortest_vector_length(vectors: np.ndarray) -> float:
@@ -861,12 +871,28 @@ def unscanned_area_bound(lower: MoireStructure, goodangles: Sequence[float], m: 
     lower cell). The cell's other vector is at least as long (``equal_sides``) or at least
     the shortest lattice vector, and the area is |v1||v2|·sin(good angle).
     """
+    coefficient, power = _area_bound_form(lower, goodangles, equal_sides)
+    return coefficient * m ** power
+
+
+def _area_bound_form(lower: MoireStructure, goodangles: Sequence[float], equal_sides: bool) -> tuple[float, int]:
+    """(c, p) with :func:`unscanned_area_bound` = c·m^p (p = 2 for equal sides, else 1)."""
     vectors = lower.lattice_vectors
     height = abs(np.linalg.det(vectors)) / np.linalg.norm(vectors, axis=1).max()
-    longest = m * height / BOUND_MARGIN
-    other = longest if equal_sides else shortest_vector_length(vectors) / BOUND_MARGIN
     sine = min(abs(np.sin(np.deg2rad(g))) for g in goodangles)
-    return float(longest * other * sine)
+    if equal_sides:
+        return float((height / BOUND_MARGIN) ** 2 * sine), 2
+    return float(height / BOUND_MARGIN * shortest_vector_length(vectors) / BOUND_MARGIN * sine), 1
+
+
+def _smallest_m_beyond(area: float, coefficient: float, power: int) -> int:
+    """Smallest m >= 1 with c·m^p > area."""
+    m = max(1, math.floor((area / coefficient) ** (1.0 / power)))
+    while m > 1 and coefficient * (m - 1) ** power > area:  # guard against rounding of the root
+        m -= 1
+    while coefficient * m ** power <= area:
+        m += 1
+    return m
 
 
 def _adaptive_scan(lower: MoireStructure, upper: MoireStructure, params: SearchParams,
@@ -888,21 +914,19 @@ def _adaptive_scan(lower: MoireStructure, upper: MoireStructure, params: SearchP
     assert params.n_step is not None and params.n_limit is not None
     A, G = lower.lattice_vectors.T, upper.lattice_vectors.T
     angles = params.angles_for(lower)
-    equal = cells_have_equal_sides(lower, upper, params)
+    coefficient, power = _area_bound_form(lower, params.goodangles, cells_have_equal_sides(lower, upper, params))
     n_limit = params.n_limit
     lowest, highest = -n_limit, n_limit + 1  # |n| <= n_limit, as range(lowest, highest)
 
     def bound(lo: int, hi: int) -> float:  # area bound for points outside range(lo, hi)²
-        return unscanned_area_bound(lower, params.goodangles, min(hi, 1 - lo), equal)
+        return coefficient * min(hi, 1 - lo) ** power
 
     if params.max_cell_area is not None:
-        m = 1
-        while m < highest and bound(1 - m, m) <= params.max_cell_area:
-            m += 1
+        m = min(_smallest_m_beyond(params.max_cell_area, coefficient, power), highest)
         lo, hi = max(1 - m, lowest), min(m, highest)
         reason = "budget" if bound(lo, hi) > params.max_cell_area else "n_limit"
         points = fastscan.lattice_points(lo, hi, params.include_axes)
-        rows = fastscan.scan_points(A, G, angles, params.dtol, points, cap)
+        rows = fastscan.scan_points(A, G, angles, params.dtol, points, cap, inverse=True)
         return _filter_rows(lower, rows, params.goodangles), {"nmin": lo, "nmax": hi, "stopped_by": reason}
 
     lo, hi = params.nmin, params.nmax
@@ -910,7 +934,7 @@ def _adaptive_scan(lower: MoireStructure, upper: MoireStructure, params: SearchP
     rows = []
     while True:
         shell = fastscan.shell_points((lo, hi), scanned, params.include_axes)
-        rows.extend(fastscan.scan_points(A, G, angles, params.dtol, shell, None))
+        rows.extend(fastscan.scan_points(A, G, angles, params.dtol, shell, None, inverse=True))
         results = _filter_rows(lower, fastscan.cap_per_angle(rows, cap), params.goodangles)
         cells = cells_from_run(results)
         if cells and bound(lo, hi) > min(abs(np.linalg.det(c.vectors)) for c in cells) * (1 + 1e-9):
@@ -1537,18 +1561,79 @@ def _block_strain_limit(span: Span, strain_limits: Sequence[float]) -> float:
 #: What every search of a step shares (params, search_dirs, strain limits, elastic constants).
 #: Worker processes receive it once, through the pool initializer, instead of with every task:
 #: with exact twists the params alone are ~3 kB, and a step can have 10^5 tasks.
+#: Searches per worker task (at most). A search can take well under a millisecond, so one
+#: task per search spent most of the time sending tasks and results between processes.
+MAX_SEARCHES_PER_TASK = 2000
+
+#: Tasks per worker (at least, if there are enough searches): small enough tasks keep all
+#: workers busy to the end, and the progress bar and Stop responsive.
+TASKS_PER_WORKER = 8
+
+#: The upper blocks are sent to every worker once if they pickle to at most this many
+#: bytes (in practice always: they are few, or single layers); otherwise each task carries
+#: the ones it needs.
+SHARED_UPPERS_BYTES = 16_000_000
+
+#: (params, search_dirs, strain_limits, layer_elastic, the run directory's search dirs (for
+#: the index rows), shared uppers or None): set once per worker process by :func:`_init_worker`.
 _STEP_CONTEXT: tuple[Any, ...] = ()
 
+#: One task: lower blocks, their upper blocks (None = the shared ones) and the slice of
+#: uppers that each lower is searched with.
+_Task = tuple[list[MoireStructure], Optional[list[MoireStructure]], int, int]
 
-def _init_worker(context: tuple[Any, ...]) -> None:
+
+def _init_worker(context_file: str) -> None:
+    """Load the step context, written once by the main process.
+
+    It is passed as a file, not as an argument: a spawned worker reads its start-up data
+    only while importing MLM (~0.5 s), and data larger than the pipe buffer (64 kB) made
+    the main process wait for each worker in turn, so 18 workers took ~12 s to start.
+    """
     global _STEP_CONTEXT
-    _STEP_CONTEXT = context
+    with open(context_file, "rb") as handle:
+        _STEP_CONTEXT = pickle.load(handle)
 
 
-def _search_task(task: tuple[MoireStructure, MoireStructure]) -> list[MoireStructure]:
-    """One search (lower, upper), as a top-level function so that worker processes can run it."""
-    params, search_dirs, strain_limits, layer_elastic = _STEP_CONTEXT
-    return find_candidates(task[0], task[1], params, search_dirs, strain_limits, layer_elastic)
+#: A candidate with its YAML text and index row (None: made by the store).
+_Prepared = tuple[MoireStructure, Optional[str], Optional[dict[str, Any]]]
+
+
+def _search_task(task: _Task) -> list[list[_Prepared]]:
+    """The searches of one task, lower-major; a top-level function so that worker processes can run it.
+
+    Every candidate comes with its YAML text and index row, so the main process only
+    writes files: formatting them took most of its time and kept the workers waiting.
+    """
+    params, search_dirs, strain_limits, layer_elastic, store_dirs, shared_uppers = _STEP_CONTEXT
+    lowers, uppers, start, stop = task
+    uppers = shared_uppers[start:stop] if uppers is None else uppers
+    return [[(candidate, candidate.to_yaml_text(), prepare_row(candidate, store_dirs))
+             for candidate in find_candidates(lower, upper, params, search_dirs, strain_limits, layer_elastic)]
+            for lower in lowers for upper in uppers]
+
+
+def _make_tasks(lowers: list[MoireStructure], uppers: list[MoireStructure], n_workers: int,
+                share_uppers: bool) -> list[_Task]:
+    """Split the lower x upper searches (lower-major) into tasks, keeping that order.
+
+    A task is either several lowers with all uppers, or one lower with a slice of the
+    uppers, so the concatenated results are in the same order as the serial loop.
+    """
+    n_searches = len(lowers) * len(uppers)
+    size = max(1, min(MAX_SEARCHES_PER_TASK, n_searches // (n_workers * TASKS_PER_WORKER)))
+    tasks: list[_Task] = []
+    if size >= len(uppers):  # several lowers per task, every upper
+        per_task = size // len(uppers)
+        for i in range(0, len(lowers), per_task):
+            tasks.append((lowers[i:i + per_task], None if share_uppers else uppers, 0, len(uppers)))
+        return tasks
+    n_slices = math.ceil(len(uppers) / size)  # one lower per task, uppers in equal slices
+    bounds = [round(k * len(uppers) / n_slices) for k in range(n_slices + 1)]
+    for lower in lowers:
+        for start, stop in zip(bounds[:-1], bounds[1:]):
+            tasks.append(([lower], None if share_uppers else uppers[start:stop], start, stop))
+    return tasks
 
 
 def _run_step(
@@ -1572,20 +1657,32 @@ def _run_step(
     Returns ``None`` if ``should_stop()`` ended the step early.
     """
     context = (params, tuple(search_dirs), strain_limits, layer_elastic)
-    tasks = [(lower, upper) for lower in lowers for upper in uppers]
-    n_workers = min(_resolve_workers(workers), len(tasks))
+    n_searches = len(lowers) * len(uppers)
+    n_workers = min(_resolve_workers(workers), n_searches)
 
     def results():
         if n_workers <= 1:
-            for lower, upper in tasks:
-                if should_stop is not None and should_stop():
-                    return
-                yield find_candidates(lower, upper, *context)
+            for lower in lowers:
+                for upper in uppers:
+                    if should_stop is not None and should_stop():
+                        return
+                    yield [(candidate, None, None) for candidate in find_candidates(lower, upper, *context)]
             return
+        share_uppers = len(pickle.dumps(uppers)) <= SHARED_UPPERS_BYTES
+        tasks = _make_tasks(lowers, uppers, n_workers, share_uppers)
+        handle, context_file = tempfile.mkstemp(prefix="mlm_step_", suffix=".pickle")
+        try:
+            with os.fdopen(handle, "wb") as stream:
+                pickle.dump(context + (store._search_dirs(), uppers if share_uppers else None), stream)
+            yield from _pooled_results(tasks, n_workers, context_file)
+        finally:
+            os.unlink(context_file)
+
+    def _pooled_results(tasks: list[_Task], n_workers: int, context_file: str):
         # "spawn", not "fork": forking after polars/numpy have started their thread pools
         # can deadlock. Spawned workers import MLM afresh (~1 s start-up each).
         with ProcessPoolExecutor(max_workers=n_workers, mp_context=multiprocessing.get_context("spawn"),
-                                 initializer=_init_worker, initargs=(context,)) as pool:
+                                 initializer=_init_worker, initargs=(context_file,)) as pool:
             futures = [pool.submit(_search_task, task) for task in tasks]
             for future in futures:  # in submission order: deterministic output
                 if should_stop is not None and should_stop():
@@ -1593,7 +1690,7 @@ def _run_step(
                         pending.cancel()
                     return
                 try:
-                    yield future.result()
+                    yield from future.result()
                 except BrokenProcessPool as error:
                     raise RuntimeError(
                         "parallel search workers could not start. In a Python script, put the "
@@ -1606,16 +1703,16 @@ def _run_step(
     n_found = 0
     n_done = 0
     for candidates in results():
-        for candidate in candidates:
+        for candidate, yaml_text, row in candidates:
             ok = filters.passes(candidate)
-            store.add(candidate, round_number=round_number, passed_filter=ok)
+            store.add(candidate, round_number=round_number, passed_filter=ok, yaml_text=yaml_text, row=row)
             n_found += 1
             if ok:
                 passed.setdefault(candidate.id, candidate)
         n_done += 1
         if on_search_done is not None:
-            on_search_done(n_done, len(tasks))
-    if n_done < len(tasks):
+            on_search_done(n_done, n_searches)
+    if n_done < n_searches:
         return None
     return list(passed.values()), n_found
 

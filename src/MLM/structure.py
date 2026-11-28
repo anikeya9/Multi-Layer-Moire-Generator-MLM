@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -41,6 +42,11 @@ import yaml
 
 from MLM.angle_between import angle_between
 from MLM.io import read_structure
+
+#: libyaml's C dumper/loader when PyYAML was built with it (same files, ~4x faster to
+#: write), else the pure-Python ones.
+_YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 PathLike = Union[str, Path]
 
@@ -219,6 +225,21 @@ def _check_in_plane(cell: np.ndarray, path: str) -> None:
         )
 
 
+#: (path as given, search dirs, working directory) -> resolved absolute path. The index
+#: asks for every candidate's layer files, and resolving them (several ``stat`` calls and
+#: ``realpath``) cost more than everything else it does.
+_RESOLVED_PATHS: dict[tuple[str, tuple[str, ...], str], str] = {}
+
+
+def _resolved_layer_file(poscar: PathLike, search_dirs: Sequence[PathLike]) -> str:
+    key = (str(poscar), tuple(str(directory) for directory in search_dirs), os.getcwd())
+    resolved = _RESOLVED_PATHS.get(key)
+    if resolved is None or not os.path.exists(resolved):
+        resolved = str(resolve_path(poscar, search_dirs).resolve())
+        _RESOLVED_PATHS[key] = resolved
+    return resolved
+
+
 def read_primitive(poscar: PathLike, search_dirs: Sequence[PathLike] = ()) -> dict[str, np.ndarray]:
     """Read a primitive-layer POSCAR (cached).
 
@@ -229,8 +250,7 @@ def read_primitive(poscar: PathLike, search_dirs: Sequence[PathLike] = ()) -> di
     >>> prim["in_plane"]                                                 # doctest: +SKIP
     array([[3.9903790951, 0.], [0., 3.9903790951]])
     """
-    resolved = resolve_path(poscar, search_dirs)
-    in_plane, cell, atom_types, coords = _read_primitive_cached(str(resolved.resolve()))
+    in_plane, cell, atom_types, coords = _read_primitive_cached(_resolved_layer_file(poscar, search_dirs))
     # Return copies so that callers cannot corrupt the cache by editing arrays.
     return {
         "in_plane": in_plane.copy(),
@@ -367,7 +387,7 @@ class MoireStructure:
         >>> record = MoireStructure.from_yaml("runs/demo/yamls/bto_1_406932.yaml")  # doctest: +SKIP
         """
         with open(path, "r", encoding="utf-8") as handle:
-            data = yaml.safe_load(handle)
+            data = yaml.load(handle, Loader=_YAML_LOADER)  # safe loader (C or Python)
         return cls.from_dict(data)
 
     # --- serialisation --------------------------------------------------------
@@ -401,8 +421,15 @@ class MoireStructure:
         }
         return _to_builtin(data)
 
-    def to_yaml(self, directory: PathLike) -> Path:
+    def to_yaml_text(self) -> str:
+        """The YAML recipe as text (what :meth:`to_yaml` writes)."""
+        return yaml.dump(self.to_dict(), Dumper=_YAML_DUMPER, sort_keys=False, default_flow_style=None)
+
+    def to_yaml(self, directory: PathLike, text: Optional[str] = None) -> Path:
         """Write ``<directory>/<id>.yaml`` and return its path.
+
+        ``text``: the recipe from :meth:`to_yaml_text`, if already made (search workers
+        make it, so that the main process only writes files).
 
         >>> path = root.to_yaml("runs/demo/yamls")   # doctest: +SKIP
         """
@@ -410,7 +437,7 @@ class MoireStructure:
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / f"{self.id}.yaml"
         with open(path, "w", encoding="utf-8") as handle:
-            yaml.safe_dump(self.to_dict(), handle, sort_keys=False, default_flow_style=None)
+            handle.write(self.to_yaml_text() if text is None else text)
         return path
 
     # --- identity -------------------------------------------------------------

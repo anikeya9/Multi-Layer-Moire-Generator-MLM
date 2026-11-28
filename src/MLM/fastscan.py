@@ -15,6 +15,10 @@ Two options lift limits of ``match.scan`` (both off by default, i.e. identical r
 - ``max_per_angle``: ``match.scan`` keeps only the 25 shortest matches per angle; pass a
   larger number (or ``None`` for all) to keep more.
 
+:func:`scan_points` can also use the closed-form inverse ``B⁻¹ = G⁻¹·R(−θ)`` instead of
+``np.linalg.solve`` (``inverse=True``, what the searches use): a few times faster, the same
+matches, and values that differ from ``match.scan`` only in the last bits (~1e-16).
+
 >>> from MLM.io import read_vasp
 >>> lattice, _, _ = read_vasp("moire_structures/bto/bto_1-layer.vasp")
 >>> a1, a2 = lattice["a"][:2], lattice["b"][:2]
@@ -137,11 +141,16 @@ def scan_points(
     points: np.ndarray,
     max_per_angle: Optional[int] = 25,
     relative_tol: float = 0.0,
+    inverse: bool = False,
 ) -> list[dict[str, Any]]:
     """:func:`scan_angles` for a given set of lower lattice points (2 x P integers).
 
     The points must be in :func:`lattice_points` order (any subset of it, e.g. a shell)
     for the per-angle cap to pick the same matches as ``match.scan`` would.
+
+    ``inverse=True``: coordinates from ``G⁻¹·R(−θ)·(A·n)`` (two 2x2 products per angle)
+    instead of ``np.linalg.solve(R(θ)·G, A·n)``. Same matches; ``err_*`` and ``m*_true``
+    differ from ``match.scan`` by ~1e-16 (``delvec`` uses the rounded ``m`` either way).
     """
     all_angles = np.asarray(angles, dtype=float)
     rows: list[dict[str, Any]] = []
@@ -149,11 +158,17 @@ def scan_points(
         return rows
     lower_points = A @ points  # all lower lattice points, Cartesian (2 x P)
     chunk_size = max(1, min(ANGLE_CHUNK, CHUNK_ELEMENTS // points.shape[1]))
+    G_inverse = np.linalg.inv(G) if inverse else None
     for start in range(0, len(all_angles), chunk_size):
         chunk = all_angles[start:start + chunk_size]
-        B = _rotation_stack(chunk) @ G  # rotated upper lattice for every angle (T, 2, 2)
-        targets = np.broadcast_to(lower_points, (len(chunk),) + lower_points.shape)
-        solution = np.linalg.solve(B, targets)  # coordinates in the rotated upper basis
+        rotations = _rotation_stack(chunk)
+        B = rotations @ G  # rotated upper lattice for every angle (T, 2, 2)
+        if G_inverse is not None:
+            # B⁻¹ = G⁻¹·R(θ)ᵀ (a rotation's inverse is its transpose)
+            solution = (G_inverse @ rotations.transpose(0, 2, 1)) @ lower_points
+        else:
+            targets = np.broadcast_to(lower_points, (len(chunk),) + lower_points.shape)
+            solution = np.linalg.solve(B, targets)  # coordinates in the rotated upper basis
         rounded = np.round(solution)
         fraction = solution - rounded
         limit = tol if not relative_tol else tol + relative_tol * np.linalg.norm(solution, axis=1)
@@ -186,6 +201,52 @@ def _rows_for_angle(angle, A, B, points, solution, rounded, fraction, columns, m
     for match in matches:
         match["angle"] = angle
     return matches
+
+
+#: Python types of the columns, as ``polars.DataFrame.row(named=True)`` returns them.
+_INT_COLUMNS = ("n1", "n2", "m1", "m2")
+
+
+def _as_python(row: dict[str, Any]) -> dict[str, Any]:
+    """A scan row with the value types a polars round trip gives (int, float, list)."""
+    out: dict[str, Any] = {}
+    for key, value in row.items():
+        if key in _INT_COLUMNS:
+            out[key] = int(value)
+        elif key == "matchpoint":
+            out[key] = [float(x) for x in value]
+        else:
+            out[key] = float(value)
+    return out
+
+
+def filter_rows(a1, a2, rows: list[dict[str, Any]], goodangle: float = 90.0) -> list[list[dict[str, Any]]]:
+    """``match.filtermatches(a1, a2, pl.DataFrame(rows), goodangle)`` without the DataFrame.
+
+    Same pairs, same order, same values (the angle test is the same NumPy arithmetic);
+    building a DataFrame, filtering it per angle and reading rows back took most of the
+    time of a search with a large lower cell. Angles are visited in order of first
+    appearance; ``rows`` from :func:`scan_points` are sorted by angle.
+    """
+    A = np.array([a1, a2]).T
+    cos = np.cos(np.deg2rad(goodangle))
+    by_angle: dict[float, list[dict[str, Any]]] = {}
+    for row in rows:
+        by_angle.setdefault(row["angle"], []).append(row)
+    results: list[list[dict[str, Any]]] = []
+    for group in by_angle.values():
+        N = np.array([[row["n1"], row["n2"]] for row in group], dtype=np.int64)
+        V = N @ A.T
+        V /= np.linalg.norm(V, axis=1, keepdims=True)
+        dot = V @ V.T
+        ix, iy = np.where(np.isclose(dot, cos, rtol=1e-3))
+        if len(ix) == 0:
+            continue
+        named = [_as_python(row) for row in group]
+        for a, b in zip(ix, iy):
+            delta = np.rad2deg(np.acos(dot[a, b])) - goodangle
+            results.append([named[a], named[b], {"delgoodangle": delta}])
+    return results
 
 
 def run(a1, a2, g1, g2, degmin, degmax, degstep, dtol, nmin, nmax,

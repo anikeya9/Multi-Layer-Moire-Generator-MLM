@@ -659,3 +659,62 @@ The example run directory no longer holds `shells.tsv`, `twists.json` and
 `deep_search_config.json`: `stack_spec.yaml` now records the whole job (twists, `n_step`,
 `n_limit`, `max_atoms`), and every record its `search_box`.
 
+
+### 10.2 Step 2 — batching, closed-form inverse, and a faster main process
+
+Profiling the 10 000-atom run (§10.1) showed that the searches themselves were a small part of
+the time: a round-2 search took 0.62 ms in one process, so the 75 076 searches of round 2 were
+~47 s of work, ~3 s on 18 processes, but round 2 took 20 s and round 3 29 s. The time went to
+(1) the main process, which formatted every candidate's YAML recipe and index row itself while
+the workers waited, (2) starting the workers one after another, and (3) per-search overheads.
+Changes, all without changing any result:
+
+- **Batched tasks** (`_make_tasks`): a worker task is up to 2 000 searches (several lowers
+  with all uppers, or one lower with a slice of the uppers), at least 8 tasks per worker; the
+  results come back in the same lower-major order as the serial loop. The upper blocks are
+  sent to each worker once (they are few, or single layers); only if they pickle to more than
+  16 MB does each task carry its own.
+- **Worker start-up**: the step context (params, uppers, ...) is written once to a temporary
+  file and each worker loads it. Passed as an initializer argument, anything larger than the
+  64 kB pipe buffer made the main process wait for every spawned worker to import MLM (~0.65 s)
+  before starting the next: 18 workers took ~12 s to start.
+- **Work moved to the workers**: every candidate comes back with its YAML text and index row
+  (`MoireStructure.to_yaml_text`, `index.prepare_row`), so the main process only writes files.
+  YAML is written with libyaml's C dumper when PyYAML has it (byte-identical files for all 558
+  shipped recipes, ~4x faster) and read with the C loader. A recipe produced twice is written
+  once (as the docstring of `RunStore.add` already said).
+- **Closed-form inverse** in the scanner: B⁻¹ = G⁻¹·R(θ)ᵀ instead of `np.linalg.solve`
+  (`scan_points(..., inverse=True)`, used by every search): 1.9–2.4x faster scans, the same
+  matches and `delvec`, fractional errors different only in the last bits (~1e-14).
+  `fastscan.run` / `scan_angles` keep `np.linalg.solve`, so they still equal `match.run`
+  bit for bit.
+- **`fastscan.filter_rows`**: `match.filtermatches` without the DataFrame (it filtered a
+  polars table per angle and read rows back one by one). Same pairs, order, values and Python
+  types (tested against `filtermatches`), 8–14x faster; `match.py` is unchanged.
+- **Per-search overheads**: the lattice rotation order is cached (it was computed twice per
+  search), the budget box size m comes from the bound in closed form instead of growing m one
+  by one, `CellMatch.index` is the exact integer |ad − bc| instead of a LAPACK determinant, and
+  the resolved paths of layer files (asked for by every index row) are cached.
+
+Per search (one process): round 2 0.62 → 0.23 ms, round 3 10.5 → 5.5 ms (10 000 atoms).
+
+Five-layer graphene (`dev/graphene_5layer_deep_search.py`, 18 processes on a 20-thread laptop
+CPU, i9-12900H); results identical to step 1 at every budget (all index rows and every YAML
+file byte for byte):
+
+| atom budget | searches (round 2 / 3) | step 1 | step 2 | round 2 | round 3 | peak memory |
+|---|---|---|---|---|---|---|
+| 10 000 | 75 076 / 3 694 | 56 s | 16 s | 19.9 → 6.4 s | 29.1 → 5.4 s | 0.3 GB |
+| 20 000 | 306 916 / 10 478 | 3.4 min | 66 s | 34 s | 24 s | 0.7 GB |
+| 40 000 | 1 205 604 / 26 766 | 13.8 min | 5.2 min | 504 → 237 s | 307 → 61 s | 2.7 → 1.8 GB |
+
+Round 2 is now the searches themselves (scanning the larger boxes of larger budgets); the
+next steps (flip/mirror duplicates removed before searching, the analytical fast path) cut
+their number and cost.
+
+**Checks** (`tests/test_batching.py`, 21 tests; 212 in total): the closed-form inverse gives
+the same matches as `np.linalg.solve` (also strained / relative tolerance); `filter_rows`
+equals `filtermatches` including types and order; the direct budget box equals the
+step-by-step loop; the tasks cover every search once, in order; a 4-layer stack run on 3
+workers (default, 3-search tasks, uppers sent with every task) stores the same candidates in
+the same order as the serial run.
