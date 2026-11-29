@@ -28,7 +28,7 @@ import os
 import pickle
 import tempfile
 import time
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
@@ -39,7 +39,7 @@ import numpy as np
 import yaml
 
 from MLM import fastscan
-from MLM.index import SPEC_FILENAME, RunStore, get, prepare_row
+from MLM.index import SPEC_FILENAME, RecordList, RunStore, get_many, prepare_row
 from MLM.match import run_and_filter
 from MLM.runinfo import RunInfo
 from MLM.strain import STRAIN_MODES, Elastic, fit_strain, scan_tolerance, strain_energy, strain_magnitude
@@ -1213,13 +1213,15 @@ class StackResult:
     """Outcome of :func:`build_stack`.
 
     ``final`` holds the full-stack candidates that passed the filters; every
-    candidate (passing or not, all levels) is on disk under ``run_dir``.
+    candidate (passing or not, all levels) is on disk under ``run_dir``. For SQLite runs
+    ``final`` is a :class:`~MLM.index.RecordList`: the records are read from the run
+    directory when used, so that a run can find more structures than fit in memory.
     """
 
     run_dir: Path
     plan: list[list[Step]]
     reports: list[StepReport]
-    final: list[MoireStructure]
+    final: Sequence[MoireStructure]
     dry_run: bool = False
     status: str = "finished"  # "finished", or "stopped" if should_stop() ended the run early
 
@@ -1302,6 +1304,7 @@ def build_stack(
     index_format: str = "csv",
     elastic: Optional[Sequence[Any]] = None,
     max_atoms: Optional[int] = None,
+    yaml_files: Optional[bool] = None,
 ) -> StackResult:
     """Build every commensurate N-layer cell by a tournament-tree reduction.
 
@@ -1335,8 +1338,11 @@ def build_stack(
       a dict ``{"young": N/m, "poisson": ν}``, or ``None``). With constants for both layers
       of a strained pair the strain is shared to minimise elastic energy, and every
       structure whose layers all have constants gets ``strain_energy`` (meV/Å²).
-    - ``index_format``: ``"csv"`` (default, human-readable) or ``"sqlite"`` (for very
-      large runs; ``find`` then filters in SQL).
+    - ``index_format``: ``"csv"`` (default, human-readable; one YAML file per candidate) or
+      ``"sqlite"`` (for very large runs: index and recipes are written to ``index.sqlite``
+      as the run goes, ``find`` filters in SQL, and ``final`` is read from disk when used).
+    - ``yaml_files``: also write one YAML file per candidate; default True for csv, False for
+      sqlite (:func:`~MLM.index.export_recipes` writes them later for chosen structures).
     - ``max_atoms``: atom budget of the final stack. It becomes ``max_cell_area`` = budget /
       (atoms per Å² of all layers, :func:`stack_atoms_per_area`) in every round, which is valid
       because the final cell is a supercell of every block below it. With ``n_step`` set, every
@@ -1374,7 +1380,7 @@ def build_stack(
         return _dry_run(layers, plan, schedule, run_dir, say)
 
     run_dir = Path(run_dir)
-    store = RunStore(run_dir, index_format=index_format)
+    store = RunStore(run_dir, index_format=index_format, yaml_files=yaml_files)
     job = job_to_spec_dict(run_dir.name, layers, job_schedule, filters, run_dir, strain_limits, elastic, max_atoms)
     progress = _Progress(run_dir, job)
     if resume:
@@ -1393,7 +1399,7 @@ def build_stack(
     progress.write()
 
     # Round 0: the roots. ``blocks`` maps a span to its candidates that passed.
-    blocks: dict[Span, list[MoireStructure]] = {}
+    blocks: dict[Span, Sequence[MoireStructure]] = {}
     for position, layer in enumerate(layers):
         store.add(layer, round_number=0, passed_filter=True)
         blocks[(position, position + 1)] = [layer]
@@ -1403,7 +1409,7 @@ def build_stack(
     reports: list[StepReport] = []
     stopped = False
     for round_number, steps in enumerate(plan, start=1):
-        new_blocks: dict[Span, list[MoireStructure]] = {}
+        new_blocks: dict[Span, Sequence[MoireStructure]] = {}
         for step in steps:
             params = schedule.params_for_step(round_number, step)
             report = StepReport(round_number, step, len(blocks[step.lower]),
@@ -1414,9 +1420,13 @@ def build_stack(
                 say(str(report))
                 reports.append(report)
                 continue
+            is_last = step.result == (0, len(layers))  # its results are the final stacks
+            lazy = is_last and store.streaming  # keep only their ids (read from disk when used)
             done = progress.lookup(round_number, step)
             if done is not None:  # resume: this step finished in an earlier session
-                new_blocks[step.result] = [get(run_dir, structure_id) for structure_id in done["passed"]]
+                store.write_index()
+                new_blocks[step.result] = (RecordList(run_dir, done["passed"]) if lazy
+                                           else get_many(run_dir, done["passed"]))
                 report.n_found, report.n_passed, report.seconds = done["found"], len(done["passed"]), done["seconds"]
                 say(f"{report} [from the earlier session]")
                 reports.append(report)
@@ -1431,18 +1441,18 @@ def build_stack(
             def report_search(done_: int, total_: int, r: int = round_number, s: Step = step) -> None:
                 _notify(progress_callback, r, s, done_, total_)
 
-            outcome = _run_step(blocks[step.lower], blocks[step.upper_span], params, filters, store, round_number,
-                                search_dirs, limits, workers, should_stop, report_search,
-                                _elastic_for(step, elastic))
+            outcome = _run_step(list(blocks[step.lower]), list(blocks[step.upper_span]), params, filters, store,
+                                round_number, search_dirs, limits, workers, should_stop, report_search,
+                                _elastic_for(step, elastic), keep_records=not lazy)
             store.write_index()  # keep the index current after every step
             if outcome is None:  # stopped by the caller
                 stopped = True
                 break
-            passed, n_found = outcome
-            report.n_found, report.n_passed = n_found, len(passed)
+            passed_ids, passed, n_found = outcome
+            report.n_found, report.n_passed = n_found, len(passed_ids)
             report.seconds = time.perf_counter() - started
-            new_blocks[step.result] = passed
-            progress.mark_done(round_number, step, [record.id for record in passed], n_found, report.seconds)
+            new_blocks[step.result] = RecordList(run_dir, passed_ids) if lazy else passed
+            progress.mark_done(round_number, step, passed_ids, n_found, report.seconds)
             info.add_step({"round": round_number, "step": str(step), "searches": report.n_searches,
                            "found": n_found, "passed": len(passed), "seconds": round(report.seconds, 3)})
             say(str(report))
@@ -1451,6 +1461,7 @@ def build_stack(
             break
         blocks = new_blocks
 
+    store.close()
     if stopped:
         say("stopped; run again with resume=True to continue")
         info.finish("stopped")
@@ -1513,7 +1524,9 @@ class _Progress:
 
     def write(self) -> None:
         with open(self.path, "w", encoding="utf-8") as handle:
-            yaml.safe_dump({"job": self.job, "completed": self.completed}, handle, sort_keys=False)
+            # C dumper if available: a large run lists hundreds of thousands of passed ids
+            yaml.dump({"job": self.job, "completed": self.completed}, handle, sort_keys=False,
+                      Dumper=getattr(yaml, "CSafeDumper", yaml.SafeDumper))
 
 
 def _comparable_job(job: dict[str, Any]) -> dict[str, Any]:
@@ -1575,7 +1588,8 @@ TASKS_PER_WORKER = 8
 SHARED_UPPERS_BYTES = 16_000_000
 
 #: (params, search_dirs, strain_limits, layer_elastic, the run directory's search dirs (for
-#: the index rows), shared uppers or None): set once per worker process by :func:`_init_worker`.
+#: the index rows), (YAML wanted, JSON wanted), shared uppers or None): set once per worker
+#: process by :func:`_init_worker`.
 _STEP_CONTEXT: tuple[Any, ...] = ()
 
 #: One task: lower blocks, their upper blocks (None = the shared ones) and the slice of
@@ -1595,20 +1609,23 @@ def _init_worker(context_file: str) -> None:
         _STEP_CONTEXT = pickle.load(handle)
 
 
-#: A candidate with its YAML text and index row (None: made by the store).
-_Prepared = tuple[MoireStructure, Optional[str], Optional[dict[str, Any]]]
+#: A candidate with its YAML text, index row and JSON text (None: made by the store if needed).
+_Prepared = tuple[MoireStructure, Optional[str], Optional[dict[str, Any]], Optional[str]]
 
 
 def _search_task(task: _Task) -> list[list[_Prepared]]:
     """The searches of one task, lower-major; a top-level function so that worker processes can run it.
 
-    Every candidate comes with its YAML text and index row, so the main process only
-    writes files: formatting them took most of its time and kept the workers waiting.
+    Every candidate comes with its index row and the recipe text the store needs (YAML for
+    files, JSON for ``index.sqlite``), so the main process only writes: formatting them took
+    most of its time and kept the workers waiting.
     """
-    params, search_dirs, strain_limits, layer_elastic, store_dirs, shared_uppers = _STEP_CONTEXT
+    params, search_dirs, strain_limits, layer_elastic, store_dirs, (want_yaml, want_json), shared_uppers = \
+        _STEP_CONTEXT
     lowers, uppers, start, stop = task
     uppers = shared_uppers[start:stop] if uppers is None else uppers
-    return [[(candidate, candidate.to_yaml_text(), prepare_row(candidate, store_dirs))
+    return [[(candidate, candidate.to_yaml_text() if want_yaml else None, prepare_row(candidate, store_dirs),
+              candidate.to_json_text() if want_json else None)
              for candidate in find_candidates(lower, upper, params, search_dirs, strain_limits, layer_elastic)]
             for lower in lowers for upper in uppers]
 
@@ -1649,12 +1666,14 @@ def _run_step(
     should_stop: Optional[Callable[[], bool]] = None,
     on_search_done: Optional[Callable[[int, int], None]] = None,
     layer_elastic: Optional[Sequence[Optional[Elastic]]] = None,
-) -> Optional[tuple[list[MoireStructure], int]]:
+    keep_records: bool = True,
+) -> Optional[tuple[list[str], list[MoireStructure], int]]:
     """All lower x upper searches of one step; store everything, return the passing ones.
 
     Searches run in ``workers`` processes when there are several; candidates are always
     stored in the same (lower, upper) order, so results do not depend on ``workers``.
-    Returns ``None`` if ``should_stop()`` ended the step early.
+    Returns (ids that passed, their records — empty unless ``keep_records`` —, number
+    found), or ``None`` if ``should_stop()`` ended the step early.
     """
     context = (params, tuple(search_dirs), strain_limits, layer_elastic)
     n_searches = len(lowers) * len(uppers)
@@ -1666,14 +1685,15 @@ def _run_step(
                 for upper in uppers:
                     if should_stop is not None and should_stop():
                         return
-                    yield [(candidate, None, None) for candidate in find_candidates(lower, upper, *context)]
+                    yield [(candidate, None, None, None) for candidate in find_candidates(lower, upper, *context)]
             return
         share_uppers = len(pickle.dumps(uppers)) <= SHARED_UPPERS_BYTES
         tasks = _make_tasks(lowers, uppers, n_workers, share_uppers)
         handle, context_file = tempfile.mkstemp(prefix="mlm_step_", suffix=".pickle")
         try:
             with os.fdopen(handle, "wb") as stream:
-                pickle.dump(context + (store._search_dirs(), uppers if share_uppers else None), stream)
+                wanted = (bool(store.yaml_files), store.streaming)
+                pickle.dump(context + (store._search_dirs(), wanted, uppers if share_uppers else None), stream)
             yield from _pooled_results(tasks, n_workers, context_file)
         finally:
             os.unlink(context_file)
@@ -1683,12 +1703,16 @@ def _run_step(
         # can deadlock. Spawned workers import MLM afresh (~1 s start-up each).
         with ProcessPoolExecutor(max_workers=n_workers, mp_context=multiprocessing.get_context("spawn"),
                                  initializer=_init_worker, initargs=(context_file,)) as pool:
-            futures = [pool.submit(_search_task, task) for task in tasks]
-            for future in futures:  # in submission order: deterministic output
+            futures: list[Optional[Future]] = [pool.submit(_search_task, task) for task in tasks]
+            for position in range(len(futures)):  # in submission order: deterministic output
                 if should_stop is not None and should_stop():
                     for pending in futures:
-                        pending.cancel()
+                        if pending is not None:
+                            pending.cancel()
                     return
+                future = futures[position]
+                futures[position] = None  # a finished future keeps its results: let them go once stored
+                assert future is not None
                 try:
                     yield from future.result()
                 except BrokenProcessPool as error:
@@ -1699,22 +1723,24 @@ def _run_step(
                         "Or use workers=1."
                     ) from error
 
-    passed: dict[str, MoireStructure] = {}  # keyed by id: identical recipes count once
+    passed: dict[str, Optional[MoireStructure]] = {}  # keyed by id: identical recipes count once
     n_found = 0
     n_done = 0
     for candidates in results():
-        for candidate, yaml_text, row in candidates:
+        for candidate, yaml_text, row, json_text in candidates:
             ok = filters.passes(candidate)
-            store.add(candidate, round_number=round_number, passed_filter=ok, yaml_text=yaml_text, row=row)
+            store.add(candidate, round_number=round_number, passed_filter=ok, yaml_text=yaml_text, row=row,
+                      json_text=json_text)
             n_found += 1
             if ok:
-                passed.setdefault(candidate.id, candidate)
+                passed.setdefault(candidate.id, candidate if keep_records else None)
         n_done += 1
         if on_search_done is not None:
             on_search_done(n_done, n_searches)
     if n_done < n_searches:
         return None
-    return list(passed.values()), n_found
+    records = [record for record in passed.values() if record is not None]
+    return list(passed), records, n_found
 
 
 def _dry_run(

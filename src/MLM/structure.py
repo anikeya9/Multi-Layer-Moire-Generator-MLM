@@ -390,6 +390,16 @@ class MoireStructure:
             data = yaml.load(handle, Loader=_YAML_LOADER)  # safe loader (C or Python)
         return cls.from_dict(data)
 
+    @classmethod
+    def from_yaml_text(cls, text: str) -> "MoireStructure":
+        """Read a record from YAML text (:meth:`to_yaml_text`; safe loader only)."""
+        return cls.from_dict(yaml.load(text, Loader=_YAML_LOADER))
+
+    @classmethod
+    def from_json_text(cls, text: str) -> "MoireStructure":
+        """Read a record from :meth:`to_json_text` (how ``index.sqlite`` stores recipes)."""
+        return cls.from_dict(json.loads(text))
+
     # --- serialisation --------------------------------------------------------
     def to_dict(self) -> dict[str, Any]:
         """Plain-Python dict in schema order, ready for ``yaml.safe_dump``.
@@ -420,6 +430,11 @@ class MoireStructure:
             "schema_version": SCHEMA_VERSION,
         }
         return _to_builtin(data)
+
+    def to_json_text(self) -> str:
+        """The recipe as compact JSON: the same content as the YAML recipe (``to_dict``), ~10x
+        faster to read back; ``to_yaml_text`` of the record read back gives the same file."""
+        return json.dumps(self.to_dict(), separators=(",", ":"))
 
     def to_yaml_text(self) -> str:
         """The YAML recipe as text (what :meth:`to_yaml` writes)."""

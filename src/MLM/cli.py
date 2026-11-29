@@ -7,6 +7,7 @@ Commands
 ``show``   print a recipe and lineage    ``python -m MLM show runs/bto_trilayer_demo <id>``
 ``write``  rebuild atoms, write a file   ``python -m MLM write runs/bto_trilayer_demo <id> --fmt lammps``
 ``check``  sanity checks of a structure ``python -m MLM check runs/bto_trilayer_demo <id>``
+``export`` YAML recipes of a run        ``python -m MLM export runs/big --max-atoms 1000``
 ``gui``    graphical interface (Voilà)  ``python -m MLM gui``
 
 Every command is a thin wrapper around the Python API (``MLM.spec``, ``MLM.index``,
@@ -23,7 +24,7 @@ import pandas as pd
 
 from MLM.build import FORMATS, _build_from_run, check_structure, default_out, default_search_dirs, write_built
 from MLM.checks import check_built
-from MLM.index import find, get, lineage
+from MLM.index import export_recipes, find, get, lineage
 from MLM.spec import run_stack_spec
 
 #: Columns printed by ``find`` (the full table is in index.csv).
@@ -34,7 +35,7 @@ FIND_COLUMNS = ["id", "n_layers", "n_atoms", "twists", "angle_between_vectors", 
 def _cmd_run(args: argparse.Namespace) -> int:
     result = run_stack_spec(args.spec, base_dir=args.base_dir, dry_run=args.dry_run,
                             log=None if args.quiet else print, workers=args.workers, resume=args.resume,
-                            index_format=args.index_format)
+                            index_format=args.index_format, yaml_files=True if args.yaml_files else None)
     if not args.dry_run:
         print()
         print(result.summary())
@@ -54,6 +55,18 @@ def _cmd_find(args: argparse.Namespace) -> int:
     with pd.option_context("display.max_rows", args.limit, "display.width", 200, "display.max_columns", 20):
         print(table[FIND_COLUMNS].head(args.limit).to_string(index=False))
     print(f"\n{len(table)} matching structure(s)")
+    return 0
+
+
+def _cmd_export(args: argparse.Namespace) -> int:
+    if args.ids:
+        ids = list(args.ids)
+    else:
+        passed = {None: None, "yes": True, "no": False}[args.passed]
+        ids = list(find(args.run_dir, n_layers=args.n_layers, passed_filter=passed, max_atoms=args.max_atoms)["id"])
+    paths = export_recipes(args.run_dir, ids, args.out)
+    where = args.out if args.out is not None else Path(args.run_dir) / "yamls"
+    print(f"wrote {len(paths)} recipe(s) to {where}")
     return 0
 
 
@@ -106,8 +119,19 @@ def build_parser() -> argparse.ArgumentParser:
                      help="parallel processes for the searches of a step (0 = all cores)")
     run.add_argument("--resume", action="store_true", help="continue an interrupted run in the same output_dir")
     run.add_argument("--index-format", choices=["csv", "sqlite"], default="csv",
-                     help="index file format (sqlite for very large runs)")
+                     help="index file format (sqlite for very large runs: recipes kept in index.sqlite)")
+    run.add_argument("--yaml-files", action="store_true",
+                     help="with --index-format sqlite: also write one YAML file per candidate")
     run.set_defaults(handler=_cmd_run)
+
+    export = commands.add_parser("export", help="write YAML recipes of a run (all, chosen ids, or a filter)")
+    export.add_argument("run_dir", type=Path)
+    export.add_argument("ids", nargs="*", help="structure ids (default: every structure matching the filters)")
+    export.add_argument("--n-layers", type=int)
+    export.add_argument("--max-atoms", type=int)
+    export.add_argument("--passed", choices=["yes", "no"])
+    export.add_argument("--out", type=Path, default=None, help="directory (default: <run_dir>/yamls)")
+    export.set_defaults(handler=_cmd_export)
 
     query = commands.add_parser("find", help="filter a run's index.csv")
     query.add_argument("run_dir", type=Path)

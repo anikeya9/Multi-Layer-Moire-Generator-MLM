@@ -320,7 +320,15 @@ mlm run examples/bto_trilayer_demo.yaml --resume
 ```
 
 Every run directory also gets `run_info.yaml` (status, MLM version, git commit, timings) and
-`progress.yaml` (finished steps). For very large runs use `--index-format sqlite`.
+`progress.yaml` (finished steps). For very large runs use `--index-format sqlite`: the index
+*and* the recipes go into `index.sqlite` while the run goes on (no YAML file per candidate,
+~3.5x less disk, and the run never holds every row in memory). `find`, `show`, `write`, the
+GUI and `get` work the same; YAML files of chosen structures are written on demand:
+
+```bash
+mlm run big.yaml --workers 8 --index-format sqlite           # add --yaml-files to also write them
+mlm export runs/big --n-layers 5 --max-atoms 1000            # -> runs/big/yamls/*.yaml
+```
 
 > In a plain Python **script**, put code that uses `workers` under
 > `if __name__ == "__main__":` (a Python multiprocessing rule). Notebooks need nothing.
@@ -515,7 +523,8 @@ After switching branch, reinstall (`pip install -e .` or `pip install -e ".[all]
 ## 4. Cheat sheet
 
 ```bash
-mlm run SPEC.yaml [--dry-run] [--workers N] [--resume] [--index-format sqlite]
+mlm run SPEC.yaml [--dry-run] [--workers N] [--resume] [--index-format sqlite [--yaml-files]]
+mlm export RUN_DIR [ID ...] [--n-layers N] [--max-atoms N] [--passed yes] [--out DIR]
 mlm find RUN_DIR [--n-layers N] [--passed yes] [--max-strain P] [--max-cell-area A] [--max-atoms N]
          [--angle 90] [--sort n_atoms|cell_area|max_layer_residual|... [--descending]]
 mlm show RUN_DIR ID
@@ -532,10 +541,11 @@ on `with-straining` use `python -m MLM` instead of `mlm`.)
 | `MoireStructure.from_poscar(path, label)` | a layer |
 | `SearchParams(...)`, `SearchSchedule(default, rounds={}, interfaces={})` | what to search |
 | `Filters(max_residual=, max_layer_residual=, max_strain_energy=)` | what to keep |
-| `build_stack(layers, schedule, filters, run_dir=, strain_limits=, elastic=, workers=, resume=, dry_run=, max_atoms=)` | run a job |
+| `build_stack(layers, schedule, filters, run_dir=, strain_limits=, elastic=, workers=, resume=, dry_run=, max_atoms=, index_format=, yaml_files=)` | run a job |
 | `SearchParams(n_step=, n_limit=, max_cell_area=, twists=)`, `hexagonal_twists(max_cells)` | adaptive range, budget, exact twists (`algorithm-updates`) |
 | `run_stack_spec("spec.yaml")` | run a stack spec |
-| `load_index`, `find`, `get`, `lineage` | jump to structures |
+| `load_index`, `find`, `get`, `get_many`, `lineage` | jump to structures |
+| `export_recipes(run_dir, ids)` | YAML files of an SQLite run, on demand (`algorithm-updates`) |
 | `write_structure(run_dir, id, fmt=, shifts=, poisson_ratios=)`, `check_structure(...)` | build and check atoms |
 
 More detail: `docs/IMPLEMENTATION_NOTES.md` (API and measured numbers) and `docs/DESIGN.md`

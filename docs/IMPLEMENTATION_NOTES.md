@@ -718,3 +718,46 @@ equals `filtermatches` including types and order; the direct budget box equals t
 step-by-step loop; the tasks cover every search once, in order; a 4-layer stack run on 3
 workers (default, 3-search tasks, uppers sent with every task) stores the same candidates in
 the same order as the serial run.
+
+### 10.3 Step 3 — streaming SQLite store, recipes on demand
+
+With `index_format="sqlite"` a run no longer keeps its index in memory or writes one YAML file
+per candidate (171 223 files, 0.7 GB at 40 000 atoms; each file takes a 4 kB disk block):
+
+- **`index.sqlite` holds the index and the recipes.** `RunStore` writes rows (table
+  `structures`, same columns as before) and recipes (table `recipes`: id, zlib-compressed JSON
+  of the record) in transactions of 5 000 as the run goes on; only the ids stay in memory. A
+  new run in the same directory starts both tables afresh; resume continues them.
+- **JSON, not YAML, in the table**: the same content (`to_dict`), read back ~10x faster (YAML
+  parsing took 0.7 ms per record, which made reading 50 000 final stacks take 35 s). Records
+  read back from JSON equal the originals and write the same YAML files (tested on every
+  shipped recipe and on strained ones with elastic constants).
+- **YAML files on demand**: `export_recipes(run_dir, ids)` / `mlm export RUN_DIR [--n-layers]
+  [--max-atoms] [ids]`; `yaml_files=True` / `mlm run --yaml-files` writes them during the run as
+  before. `get`, `get_many` (batched), `lineage`, `find`, the GUI and `mlm show/write/check`
+  read recipes from the table, or from YAML files for older SQLite runs (whose rows name a
+  file). CSV runs are unchanged (YAML files plus `index.csv`).
+- **The final stacks are not kept in memory**: `StackResult.final` of an SQLite run is a
+  `RecordList` (ids; records read in batches when used). Resume loads finished steps in batches.
+- **A leak fixed on the way** (both formats): the main process kept every finished future of a
+  step, and with it every candidate of the step, until the step ended; each is now released
+  once stored. This alone halved the peak memory at 20 000 atoms.
+- `load_index` / `find` on SQLite return rows in the order of `index.csv` (round, level, twist,
+  id), and both formats now read empty `parents` as "" and missing numbers as NaN.
+
+Five-layer graphene, 18 processes (`dev/graphene_5layer_deep_search.py`, SQLite by default);
+the index is identical to step 2 and 2 000 exported recipes per run are byte-identical to
+step 2's YAML files:
+
+| atom budget | time (step 2 → 3) | peak memory | disk |
+|---|---|---|---|
+| 10 000 | 16 → 15 s | 0.33 → 0.31 GB | 84 → 26 MB |
+| 20 000 | 66 → 56 s | 0.75 → 0.34 GB | 279 → 81 MB |
+| 40 000 | 5.2 → 5.0 min | 1.8 → 0.49 GB | 776 → 222 MB |
+
+**Checks** (`tests/test_streaming.py`, 8 tests; 220 in total): an SQLite run equals the CSV run
+(index table, `find`, `get`, `get_many`, `lineage`, final stacks); exported recipes are the
+CSV run's YAML files byte for byte (also via `mlm export`); YAML files during the run and
+batches of 7 give the same; a stopped SQLite run resumes to the same result; a new run replaces
+the old tables; old SQLite runs (no recipes table) still load from their YAML files; JSON
+recipes round-trip exactly.

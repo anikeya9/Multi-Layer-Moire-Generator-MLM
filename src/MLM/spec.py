@@ -199,6 +199,7 @@ def run_stack_spec(
     workers: Optional[int] = 1,
     resume: bool = False,
     index_format: str = "csv",
+    yaml_files: Optional[bool] = None,
 ) -> StackResult:
     """Load a stack spec and run it with :func:`MLM.search.build_stack`.
 
@@ -226,6 +227,7 @@ def run_stack_spec(
         workers=workers,
         resume=resume,
         index_format=index_format,
+        yaml_files=yaml_files,
         max_atoms=spec.max_atoms,
     )
     if not dry_run:

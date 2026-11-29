@@ -39,7 +39,7 @@ import sys
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import numpy as np
 import pandas as pd
@@ -101,9 +101,11 @@ def write_below(run_dir: Path, limit: int) -> None:
           f"max seam error {chosen['seam_max_error'].max():.1e} Å")
 
 
-def report(run_dir: Path, final: list[MoireStructure], density: float, write_top: int) -> None:
+def report(run_dir: Path, final: Sequence[MoireStructure], density: float, write_top: int) -> None:
     rows = []
-    for record in final:
+    stops: Counter = Counter()
+    for record in final:  # one pass: with SQLite, final is read from disk as it is used
+        stops[(record.search_box or {}).get("stopped_by", "fixed")] += 1
         twists = interface_twists(record)
         area = abs(np.linalg.det(record.lattice_vectors))
         rows.append({"id": record.id, "atoms": int(round(density * area)),
@@ -131,7 +133,6 @@ def report(run_dir: Path, final: list[MoireStructure], density: float, write_top
     print(f"\n5-layer stacks: {len(table)} ({len(classes)} distinct up to flip/mirror), "
           f"{classes['distinct_twists'].eq(4).sum()} distinct classes with four different twists")
     print(f"atoms: {table['atoms'].min()} .. {table['atoms'].max()}")
-    stops = Counter((r.search_box or {}).get("stopped_by", "fixed") for r in final)
     print(f"last search of each stack stopped by: {dict(stops)}")
     if stops.get("n_limit"):
         print("WARNING: some searches hit --n-limit before covering the budget; raise it for a complete result")
@@ -178,10 +179,10 @@ def main() -> int:
     root = MoireStructure.from_poscar(POSCAR, "graphene")
     density = stack_atoms_per_area([root] * N_LAYERS)
     if args.report_only:
-        from MLM.index import find, get
+        from MLM.index import RecordList, find
 
         ids = find(run_dir, n_layers=N_LAYERS, passed_filter=True)["id"]
-        report(run_dir, [get(run_dir, i) for i in ids], density, args.write_top)
+        report(run_dir, RecordList(run_dir, list(ids)), density, args.write_top)
         return 0
 
     max_cells = args.max_atoms / density / abs(np.linalg.det(root.lattice_vectors))  # per layer
