@@ -1,39 +1,39 @@
 status: finished
 mlm_version: 0.2.0
-git_commit: 1a9f1eb1ead9f40dd7cf066a80745b6ba560f30a
+git_commit: 0dd176db2e7b54b10b4e6a26cca2c8e679d1bee1
 git_dirty: true
 python: 3.13.18
 numpy: 2.5.5
 ase: 3.29.0
 platform: Linux x86_64
-started_at: '2026-11-26T23:08:32+00:00'
-finished_at: '2026-11-26T23:08:42+00:00'
-wall_seconds: 10.419
+started_at: '2026-11-29T01:24:25+00:00'
+finished_at: '2026-11-29T01:24:27+00:00'
+wall_seconds: 2.033
 steps:
 - round: 1
   step: L1 + L2 -> L1-2
   searches: 1
   found: 28
   passed: 28
-  seconds: 0.269
+  seconds: 0.037
 - round: 1
   step: L3 + L4 -> L3-4
   searches: 1
   found: 28
   passed: 28
-  seconds: 0.192
+  seconds: 0.02
 - round: 2
   step: L1-2 + L3-4 -> L1-4
   searches: 784
   found: 142
   passed: 142
-  seconds: 3.773
+  seconds: 0.951
 - round: 3
   step: L1-4 + L5 -> L1-5
   searches: 142
   found: 382
   passed: 382
-  seconds: 6.083
-workers: 8
+  seconds: 1.007
+workers: 4
 resumed: false
 final_candidates: 382

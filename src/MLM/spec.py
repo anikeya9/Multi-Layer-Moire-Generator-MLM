@@ -21,6 +21,7 @@ loader on top of it, and the spec file is the reproducible record of a job::
       max_residual: 1.0e-3
       max_cumulative_residual: null
     max_atoms: 5000                 # optional: atom budget of the final stack (see build_stack)
+    symmetry: flip+mirror           # optional: one stack per flipped/mirrored set (identical layers)
 
 Relative paths (``poscar`` entries and ``output_dir``) are resolved against
 ``base_dir`` (default: the current working directory), so the example above is
@@ -45,9 +46,10 @@ import yaml
 
 from MLM.index import SPEC_FILENAME
 from MLM.search import Filters, SearchParams, SearchSchedule, StackResult, build_stack
+from MLM.stack_symmetry import SYMMETRY_MODES
 from MLM.structure import MoireStructure, PathLike
 
-TOP_LEVEL_KEYS = {"name", "output_dir", "layers", "search", "filters", "max_atoms"}
+TOP_LEVEL_KEYS = {"name", "output_dir", "layers", "search", "filters", "max_atoms", "symmetry"}
 LAYER_KEYS = {"poscar", "material", "strain", "young", "poisson"}
 REQUIRED_LAYER_KEYS = {"poscar", "material"}
 SEARCH_KEYS = {"default", "rounds", "interfaces"}
@@ -86,6 +88,7 @@ class StackSpec:
     filters: Filters
     source_path: Optional[Path] = None
     max_atoms: Optional[int] = None
+    symmetry: str = "none"
 
     def roots(self, base_dir: PathLike = ".") -> list[MoireStructure]:
         """Level-0 records for the layers (paths kept as written in the spec)."""
@@ -164,6 +167,9 @@ def parse_stack_spec(data: dict[str, Any], source_path: Optional[Path] = None) -
     if not layers:
         raise ValueError("stack spec: 'layers' must list at least one layer")
     name = str(data["name"])
+    symmetry = data.get("symmetry", "none")
+    if symmetry not in SYMMETRY_MODES:
+        raise ValueError(f"stack spec: symmetry must be one of {SYMMETRY_MODES}, got {symmetry!r}")
     max_atoms = data.get("max_atoms")
     if max_atoms is not None and not (isinstance(max_atoms, int) and max_atoms > 0):
         raise ValueError(f"stack spec: max_atoms must be a positive integer, got {max_atoms!r}")
@@ -175,6 +181,7 @@ def parse_stack_spec(data: dict[str, Any], source_path: Optional[Path] = None) -
         filters=parse_filters(data.get("filters")),
         source_path=source_path,
         max_atoms=max_atoms,
+        symmetry=symmetry,
     )
 
 
@@ -229,6 +236,7 @@ def run_stack_spec(
         index_format=index_format,
         yaml_files=yaml_files,
         max_atoms=spec.max_atoms,
+        symmetry=spec.symmetry,
     )
     if not dry_run:
         shutil.copyfile(path, run_dir / SPEC_FILENAME)

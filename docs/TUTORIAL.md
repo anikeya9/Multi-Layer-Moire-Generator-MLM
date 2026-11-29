@@ -440,7 +440,7 @@ little too long, is reported. This replaces looking for broken bonds at the boun
 OVITO, and works for strained layers and heterostructures too.
 
 ```bash
-mlm check examples/runs/graphene_5layer graphene_5_21.79_21.79_38.21_38.21_cf1352 --gap -2.5023
+mlm check examples/runs/graphene_5layer graphene_5_21.79_21.79_38.21_38.21_a960dd --gap -2.5023
 ```
 
 ---

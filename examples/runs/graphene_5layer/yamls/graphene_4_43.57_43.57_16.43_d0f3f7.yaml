@@ -1,0 +1,37 @@
+id: graphene_4_43.57_43.57_16.43_d0f3f7
+level: 3
+n_layers: 4
+material: [graphene, graphene, graphene, graphene]
+parents: [graphene_2_43.57_6f411f, graphene_2_43.57_6f411f]
+twist: 16.426421403
+lattice_vectors:
+- [-16.037393200399997, -6.4102107333]
+- [-2.4672912616, -17.0938952888]
+angle_between_vectors: 59.99999999989622
+residual: 1.3330534301445135e-10
+cumulative_residual: 2.1705233982942998e-10
+source_poscar: [moire_structures/graphene/graphene_monolayer.vasp, moire_structures/graphene/graphene_monolayer.vasp,
+  moire_structures/graphene/graphene_monolayer.vasp, moire_structures/graphene/graphene_monolayer.vasp]
+units: angstrom
+twist_sequence: [43.573578597, 43.573578597, 16.426421403]
+layer_rotations: [0.0, 43.573578597, 60.0, 103.573578597]
+layer_residuals: [0.0, 2.1705233982942998e-10, 1.333039473178178e-10, 1.4670307357329966e-10]
+coefficients:
+  lower:
+  - [1, 0]
+  - [0, 1]
+  upper:
+  - [1, -1]
+  - [1, 0]
+layer_strains:
+- - [0.0, 0.0]
+  - [0.0, 0.0]
+- - [0.0, 0.0]
+  - [0.0, 0.0]
+- - [0.0, 0.0]
+  - [0.0, 0.0]
+- - [0.0, 0.0]
+  - [0.0, 0.0]
+strain_energy: null
+search_box: {nmin: -1, nmax: 2, stopped_by: budget}
+schema_version: 4

@@ -1,5 +1,5 @@
-name: graphene_5layer
-output_dir: examples/runs/graphene_5layer
+name: ex_regen
+output_dir: /tmp/claude-1000/-home-anikeya-USC-MLM-v0/66f48835-1bf0-44a9-9be0-26362b0d5377/scratchpad/step2/ex_regen
 layers:
 - poscar: moire_structures/graphene/graphene_monolayer.vasp
   material: graphene

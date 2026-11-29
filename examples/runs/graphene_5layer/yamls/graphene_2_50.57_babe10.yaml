@@ -1,0 +1,32 @@
+id: graphene_2_50.57_babe10
+level: 1
+n_layers: 2
+material: [graphene, graphene]
+parents: [graphene_1_5977bc, graphene_1_5977bc]
+twist: 50.569992092
+lattice_vectors:
+- [-13.570101938799999, -6.4102107333]
+- [-1.2336456308, -14.957158377699999]
+angle_between_vectors: 59.99999999984463
+residual: 1.3043911265038673e-10
+cumulative_residual: 1.3043911265038673e-10
+source_poscar: [moire_structures/graphene/graphene_monolayer.vasp, moire_structures/graphene/graphene_monolayer.vasp]
+units: angstrom
+twist_sequence: [50.569992092]
+layer_rotations: [0.0, 50.569992092]
+layer_residuals: [0.0, 1.3043911265038673e-10]
+coefficients:
+  lower:
+  - [-4, -7]
+  - [3, -4]
+  upper:
+  - [-7, -4]
+  - [-3, -7]
+layer_strains:
+- - [0.0, 0.0]
+  - [0.0, 0.0]
+- - [0.0, 0.0]
+  - [0.0, 0.0]
+strain_energy: null
+search_box: {nmin: -11, nmax: 12, stopped_by: budget}
+schema_version: 4

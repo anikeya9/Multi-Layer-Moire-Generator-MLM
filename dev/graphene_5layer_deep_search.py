@@ -20,13 +20,18 @@ aligned layer). All of it is package functionality:
 - ``twists``: every interface joins two graphene layers, so its twist is one of the exact
   bilayer commensurate twists (:func:`MLM.commensurate.hexagonal_twists`). Only those are
   tested instead of a fine grid: the same structures, ~65x less CPU, residuals ~1e-10 Å.
-  ``--grid`` scans the 0.001° grid instead (for comparison).
+  ``--grid`` scans the 0.001° grid instead (for comparison);
+- ``symmetry="flip+mirror"`` (default; ``--symmetry none`` for every stack): a stack turned
+  upside down or mirrored (t -> 60° − t) is the same structure, so only one stack of each
+  such class is searched and kept (:mod:`MLM.stack_symmetry`, ~4x less work). The report
+  still counts every stack: each class stands for 1, 2 or 4 of them.
 
 Output (``--run-dir``, default ``runs/graphene_5layer_deep``): the usual run directory
 (index, yamls/, stack_spec.yaml, run_info.yaml), plus
-``summary_5layer.csv`` every 5-layer stack: atoms, interface twists (bottom to top),
+``summary_5layer.csv`` every 5-layer stack found: atoms, interface twists (bottom to top),
                        residuals, a key that is the same for stacks related by flipping or
-                       mirroring, and whether its files were written and checked
+                       mirroring, how many stacks its class has, and whether its files were
+                       written and checked
 ``structures/``        VASP files of the ``--write-top`` smallest distinct stacks, each
                        checked (PBC seam, overlaps, gaps) before writing
 """
@@ -46,25 +51,20 @@ import pandas as pd
 
 from MLM.commensurate import hexagonal_twists
 from MLM.search import Filters, SearchParams, SearchSchedule, build_stack, stack_atoms_per_area
+from MLM.stack_symmetry import SYMMETRY_MODES, class_key, class_size
+from MLM.stack_symmetry import interface_twists as stack_interface_twists
 from MLM.structure import MoireStructure, read_primitive
 
 REPO = Path(__file__).resolve().parents[1]
 POSCAR = "moire_structures/graphene/graphene_monolayer.vasp"
 N_LAYERS = 5
+PERIOD = 60.0  # graphene: twists repeat every 60°
 GAP_TARGET = 3.35  # Å between graphene sheets (graphite)
 
 
-def interface_twists(record: MoireStructure) -> list[float]:
-    rotations = np.asarray(record.layer_rotations)
-    return [round(float(t) % 60.0, 3) for t in np.diff(rotations)]
-
-
-def equivalence_key(twists: list[float]) -> str:
-    """Same for stacks related by flipping upside down (reversed order) or a mirror (t -> 60 - t)."""
-    def norm(seq):
-        return tuple(round(t % 60.0, 2) % 60.0 for t in seq)
-    variants = [norm(twists), norm(twists[::-1]), norm([-t for t in twists]), norm([-t for t in twists[::-1]])]
-    return " ".join(f"{t:.2f}" for t in min(variants))
+def equivalence_key(record: MoireStructure) -> str:
+    """Same for stacks related by flipping upside down (reversed order) or a mirror (t -> 60° − t)."""
+    return " ".join(f"{t:.9f}" for t in class_key(stack_interface_twists(record, PERIOD), PERIOD, True))
 
 
 def write_checked(run_dir: Path, structure_id: str, out: Path) -> dict[str, Any]:
@@ -106,14 +106,15 @@ def report(run_dir: Path, final: Sequence[MoireStructure], density: float, write
     stops: Counter = Counter()
     for record in final:  # one pass: with SQLite, final is read from disk as it is used
         stops[(record.search_box or {}).get("stopped_by", "fixed")] += 1
-        twists = interface_twists(record)
+        twists = stack_interface_twists(record, PERIOD)
         area = abs(np.linalg.det(record.lattice_vectors))
         rows.append({"id": record.id, "atoms": int(round(density * area)),
                      "atoms_per_layer": int(round(density * area / N_LAYERS)),
                      "cell_length": float(np.linalg.norm(record.lattice_vectors, axis=1).max()),
                      "twists": " ".join(f"{t:.3f}" for t in twists),
                      "distinct_twists": len(set(round(t, 2) for t in twists)),
-                     "equivalence_key": equivalence_key(twists), "max_layer_residual": record.worst_layer_residual,
+                     "equivalence_key": equivalence_key(record), "class_size": class_size(twists, PERIOD, True),
+                     "max_layer_residual": record.worst_layer_residual,
                      "cumulative_residual": record.cumulative_residual})
     table = pd.DataFrame(rows)
     if table.empty:
@@ -130,8 +131,9 @@ def report(run_dir: Path, final: Sequence[MoireStructure], density: float, write
     table.to_csv(run_dir / "summary_5layer.csv", index=False)
 
     classes = table[table["first_of_its_class"]]
-    print(f"\n5-layer stacks: {len(table)} ({len(classes)} distinct up to flip/mirror), "
-          f"{classes['distinct_twists'].eq(4).sum()} distinct classes with four different twists")
+    print(f"\n5-layer stacks: {classes['class_size'].sum()} ({len(classes)} distinct up to flip/mirror), "
+          f"{classes['distinct_twists'].eq(4).sum()} distinct classes with four different twists"
+          + ("" if len(table) == len(classes) else f"; {len(table)} found (every stack searched)"))
     print(f"atoms: {table['atoms'].min()} .. {table['atoms'].max()}")
     print(f"last search of each stack stopped by: {dict(stops)}")
     if stops.get("n_limit"):
@@ -160,6 +162,8 @@ def main() -> int:
                              "graphene twists, found in closed form; same structures, much faster, ~0 residual)")
     parser.add_argument("--index-format", choices=["csv", "sqlite"], default="sqlite",
                         help="csv for small runs that are kept in git (examples/runs/graphene_5layer)")
+    parser.add_argument("--symmetry", choices=SYMMETRY_MODES, default="flip+mirror",
+                        help="search one stack per flipped/mirrored class (default) or every stack (none)")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--report-only", action="store_true", help="only redo summary_5layer.csv and the files")
     parser.add_argument("--write-below", type=int, default=None, metavar="ATOMS",
@@ -195,7 +199,7 @@ def main() -> int:
     filters = Filters(max_residual=args.max_residual, max_layer_residual=args.max_residual)
     twist_text = "0.001° grid" if args.grid else f"{len(twists or ())} exact bilayer twists"
     print(f"5-layer graphene, {args.degmin}-{args.degmax}°, {twist_text}, budget {args.max_atoms} atoms, "
-          f"n_limit {args.n_limit}, {args.workers} workers", flush=True)
+          f"n_limit {args.n_limit}, symmetry {args.symmetry}, {args.workers} workers", flush=True)
 
     last = {"t": 0.0}
 
@@ -209,7 +213,8 @@ def main() -> int:
     started = time.time()
     result = build_stack([root] * N_LAYERS, SearchSchedule(base), filters, run_dir=run_dir, workers=args.workers,
                          resume=args.resume, index_format=args.index_format, progress_callback=progress,
-                         max_atoms=args.max_atoms, log=lambda message: print(message, flush=True))
+                         max_atoms=args.max_atoms, symmetry=args.symmetry,
+                         log=lambda message: print(message, flush=True))
     print(result.summary())
     print(f"search time: {(time.time() - started) / 3600:.2f} h", flush=True)
     if result.status == "finished":

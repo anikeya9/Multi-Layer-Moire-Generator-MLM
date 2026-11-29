@@ -761,3 +761,63 @@ CSV run's YAML files byte for byte (also via `mlm export`); YAML files during th
 batches of 7 give the same; a stopped SQLite run resumes to the same result; a new run replaces
 the old tables; old SQLite runs (no recipes table) still load from their YAML files; JSON
 recipes round-trip exactly.
+
+### 10.4 Step 4 — flipped and mirrored stacks searched once
+
+A stack of identical layers turned upside down (interface twists in reverse order) or
+mirrored (t → P − t, P = 360°/rotation order, 60° for graphene) is the same structure. With
+`build_stack(symmetry="flip+mirror")` (or `"flip"`; stack spec key `symmetry`; default
+`"none"`) only one stack of each such class is searched and kept (`MLM.stack_symmetry`):
+
+- **Representative**: the twist sequence that is smallest when compared in a *key order*. The
+  key order starts with an interface p whose flip partner N − p is set early in the
+  tournament (5 layers: p = 3, partner 2, both known after round 2), so that conditions every
+  representative meets — t_p ≤ P/2, t_p ≤ t_{N−p}, t_p ≤ P − t_{N−p} — prune early: in round 1
+  half of the L3-4 blocks are dropped, in round 2 each search's twist window is halved.
+- **Pruning** only uses necessary conditions (ties within 1e-6° are kept): a search is
+  skipped if the twists of its two blocks already fail, its window is narrowed if the
+  condition involves the twist it searches, and a block that fails is not kept. The last step
+  keeps exactly the representatives. Windows are widened by a margin on a twist grid (so that
+  grid clusters at the edge stay whole) and not used where an adaptive search stops at the
+  smallest cell found (its box would depend on the window).
+- **Refused** where it does not hold: different layers, strain, lattices other than square or
+  hexagonal, different search parameters at different interfaces, a window that is not
+  symmetric about P/2 (mirror), `merge_equivalent_twists`, the `match` scanner. The layers
+  themselves must be symmetric under these operations (graphene, hBN, MoS₂ are; a polar layer
+  is not under a flip) — the user's statement, like the choice of layers.
+- `class_key` / `class_size` group stacks into classes and count them (1, 2 or 4 stacks per
+  class), so the deep-search report still gives the number of all stacks.
+
+Five-layer graphene, 18 processes, exact twists (`--symmetry flip+mirror`, now the default of
+`dev/graphene_5layer_deep_search.py`):
+
+| atom budget | full run | reduced | round 2 | stacks (classes) | disk |
+|---|---|---|---|---|---|
+| 10 000 | 15 s | 9.7 s | 75 076 → 37 538 searches, 6.1 → 3.4 s | 14 182 (3 801) | 26 → 9 MB |
+| 40 000 | 5.0 min | 1.4 min | 1 205 604 → 602 802 searches, 239 → 62 s | 143 358 (37 201) | 222 → 62 MB |
+
+At 1 000, 10 000 and 40 000 atoms the reduced run keeps exactly the representatives of the
+full run (ids), one per class, every stored record is one the full run found, and the
+class sizes add up to the full run's number of stacks.
+
+**Correction — distinct counts.** The report used to group stacks with twists rounded to 3
+and then 2 decimals; t and 60° − t then round inconsistently (21.785 → 21.78 or 21.79), which
+split ~5% of the classes. Exact classes (`class_key`, twists compared to 1e-9°; at 6 decimals
+17.4505345° sat on a rounding boundary): 111 at 1 000 atoms (unchanged), 3 801 (not 3 891) at
+10 000, 13 159 (not 13 908) at 20 000, 37 201 (not 39 288) at 40 000. For every class the full
+run found exactly `class_size` stacks.
+
+**Platform-independent choice among equivalent cells (CI fix).** Equivalent descriptions of
+one cell (other bases of the same lattice) were ranked by residual first; at exact twists
+they all have ~1e-10 Å (rounding noise), so the CPU's floating-point kernels decided, and CI
+(Python 3.12/3.13 runners) produced other bases than this machine. `_best` now compares
+residuals to 1e-8 Å (`RESIDUAL_RESOLUTION`), then the shortest basis, then the vectors.
+`examples/runs/graphene_5layer` was regenerated with it: the same 553 structures (layers,
+twists, cell area, atoms, filter result), 530 of them with another basis and so another id;
+all 111 VASP files pass the checks (seam error < 5e-10 Å).
+
+**Checks** (`tests/test_symmetry.py`, 24 tests; 244 in total): every twist sequence over a
+small symmetric twist set walked through the tournament for 2–6 layers, with and without
+mirror: exactly the representative of each class survives every skip, window and filter;
+reduced runs (5 layers on 3 workers, flip only, 4 and 3 layers, a twist grid) keep exactly
+the representatives of the full run; refused cases; spec and resume.

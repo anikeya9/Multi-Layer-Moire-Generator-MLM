@@ -42,6 +42,7 @@ from MLM import fastscan
 from MLM.index import SPEC_FILENAME, RecordList, RunStore, get_many, prepare_row
 from MLM.match import run_and_filter
 from MLM.runinfo import RunInfo
+from MLM.stack_symmetry import SYMMETRY_MODES, StackSymmetry
 from MLM.strain import STRAIN_MODES, Elastic, fit_strain, scan_tolerance, strain_energy, strain_magnitude
 from MLM.structure import MoireStructure, PathLike, read_primitive
 
@@ -222,18 +223,24 @@ class SearchParams:
             return np.arange(self.degmin, self.degmax, self.degstep)
         return np.array([t for t in self.twists if self.degmin <= t < self.degmax], dtype=float)
 
-    def angles_for(self, lower: MoireStructure) -> np.ndarray:
+    def angles_for(self, lower: MoireStructure,
+                   twist_window: Optional[tuple[float, float]] = None) -> np.ndarray:
         """The absolute angles (deg) the scanner tests for this ``lower`` block.
 
         :meth:`twists_in_window` shifted by :func:`twist_offset` (see :meth:`window_for`);
-        an angle of exactly 0 is skipped, as in ``match.run``.
+        an angle of exactly 0 is skipped, as in ``match.run``. ``twist_window`` = (low, high)
+        keeps only the twists in it (the same grid points, fewer of them).
         """
         angles: np.ndarray
+        offset = twist_offset(lower)
         if self.twists is None:
             degmin, degmax = self.window_for(lower)
             angles = np.arange(degmin, degmax, self.degstep)  # exactly what match.run / fastscan.run sweep
         else:
-            angles = twist_offset(lower) + self.twists_in_window()
+            angles = offset + self.twists_in_window()
+        if twist_window is not None:
+            twists = angles - offset
+            angles = angles[(twists >= twist_window[0]) & (twists <= twist_window[1])]
         return angles[angles != 0]
 
     def estimated_cost(self) -> int:
@@ -445,9 +452,17 @@ def _extended_gcd(a: int, b: int) -> tuple[int, int, int]:
     return old_r, old_u, old_v
 
 
+#: Residuals (Å) closer than this count as equal when choosing among equivalent cells: at
+#: exact twists every description of a cell has a residual of ~1e-10 Å (rounding noise), and
+#: letting that noise decide made the choice depend on the CPU's floating-point kernels.
+RESIDUAL_RESOLUTION = 1e-8
+
+
 def _best(cells: list[CellMatch]) -> CellMatch:
-    """Deterministic choice among equivalent cells: lowest residual, then shortest."""
-    return min(cells, key=lambda c: (c.residual, c.size_key(), c.vectors.round(6).ravel().tolist()))
+    """Deterministic choice among equivalent cells: lowest residual (to
+    :data:`RESIDUAL_RESOLUTION`), then shortest, then by the vectors."""
+    return min(cells, key=lambda c: (round(c.residual / RESIDUAL_RESOLUTION), round(c.size_key(), 6),
+                                     c.vectors.round(6).ravel().tolist()))
 
 
 def deduplicate(cells: list[CellMatch], keep_supercells: bool, cluster_tol: float) -> list[CellMatch]:
@@ -733,6 +748,7 @@ def find_candidates(
     search_dirs: Sequence[PathLike] = (),
     strain_limits: tuple[float, float] = (0.0, 0.0),
     layer_elastic: Optional[Sequence[Optional[Elastic]]] = None,
+    twist_window: Optional[tuple[float, float]] = None,
 ) -> list[MoireStructure]:
     """All commensurate cells of ``lower`` + twisted ``upper`` (no residual filters).
 
@@ -747,6 +763,9 @@ def find_candidates(
     ``layer_elastic``: optional :class:`~MLM.strain.Elastic` constants, one per layer of the
     combined stack (lower's layers, then upper's). They make the strain sharing minimise
     the elastic energy and fill in ``strain_energy`` (meV/Å²).
+
+    ``twist_window`` = (low, high): test only the twists in it (fast scanner; used by the
+    flip/mirror pruning of :mod:`MLM.stack_symmetry`).
 
     >>> root = MoireStructure.from_poscar("moire_structures/bto/bto_1-layer.vasp", "bto")
     >>> params = SearchParams(degmin=22.0, degmax=23.0, nmin=-10, nmax=10, goodangles=(90.0,))
@@ -777,6 +796,8 @@ def find_candidates(
         # free of junk, so the real candidates are not cut by the 25-per-angle cap.
         relative = 1.25 * (sum(limits) + np.deg2rad(params.degstep) / 2)
     search_box: Optional[dict[str, Any]] = None
+    if twist_window is not None and params.scanner == "match":
+        raise ValueError("twist_window needs scanner='fast'")
     if params.scanner == "match":
         results = run_and_filter(a1, a2, g1, g2, degmin=degmin, degmax=degmax, degstep=params.degstep,
                                  dtol=tolerance, nmin=params.nmin, nmax=params.nmax,
@@ -789,13 +810,14 @@ def find_candidates(
             cap = params.max_matches_per_angle  # type: ignore[assignment]  # int or None (validated)
         if params.n_step is None or strained:
             points = fastscan.lattice_points(params.nmin, params.nmax, params.include_axes)
-            rows = fastscan.scan_points(lower.lattice_vectors.T, upper.lattice_vectors.T, params.angles_for(lower),
-                                        tolerance, points, cap, relative, inverse=True)
+            rows = fastscan.scan_points(lower.lattice_vectors.T, upper.lattice_vectors.T,
+                                        params.angles_for(lower, twist_window), tolerance, points, cap, relative,
+                                        inverse=True)
             results = _filter_rows(lower, rows, params.goodangles)
             if params.n_step is not None:  # adaptive range is for rigid searches; strained ones keep the box
                 search_box = {"nmin": params.nmin, "nmax": params.nmax, "stopped_by": "fixed (strained)"}
         else:
-            results, search_box = _adaptive_scan(lower, upper, params, cap)
+            results, search_box = _adaptive_scan(lower, upper, params, cap, twist_window)
     cells = cells_from_run(results, offset=twist_offset(lower))
     if params.max_cell_area is not None:
         cells = [cell for cell in cells if abs(np.linalg.det(cell.vectors)) <= params.max_cell_area * (1 + 1e-9)]
@@ -895,8 +917,8 @@ def _smallest_m_beyond(area: float, coefficient: float, power: int) -> int:
     return m
 
 
-def _adaptive_scan(lower: MoireStructure, upper: MoireStructure, params: SearchParams,
-                   cap: Optional[int]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def _adaptive_scan(lower: MoireStructure, upper: MoireStructure, params: SearchParams, cap: Optional[int],
+                   twist_window: Optional[tuple[float, float]] = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """``run_and_filter`` results with the n range grown per search (``params.n_step``).
 
     - With ``max_cell_area``: the box is the smallest one outside which every cell is
@@ -913,7 +935,7 @@ def _adaptive_scan(lower: MoireStructure, upper: MoireStructure, params: SearchP
     """
     assert params.n_step is not None and params.n_limit is not None
     A, G = lower.lattice_vectors.T, upper.lattice_vectors.T
-    angles = params.angles_for(lower)
+    angles = params.angles_for(lower, twist_window)
     coefficient, power = _area_bound_form(lower, params.goodangles, cells_have_equal_sides(lower, upper, params))
     n_limit = params.n_limit
     lowest, highest = -n_limit, n_limit + 1  # |n| <= n_limit, as range(lowest, highest)
@@ -1243,10 +1265,11 @@ def job_to_spec_dict(
     strain_limits: Optional[Sequence[float]] = None,
     elastic: Optional[Sequence[Optional[Elastic]]] = None,
     max_atoms: Optional[int] = None,
+    symmetry: str = "none",
 ) -> dict[str, Any]:
     """The stack-spec dict equivalent to a ``build_stack`` call (for ``stack_spec.yaml``).
 
-    A layer's ``strain`` (percent) and ``max_atoms`` are written only when set.
+    A layer's ``strain`` (percent), ``max_atoms`` and ``symmetry`` are written only when set.
     """
     limits = strain_limits if strain_limits is not None else [0.0] * len(layers)
     layer_entries = []
@@ -1268,6 +1291,8 @@ def job_to_spec_dict(
     }
     if max_atoms is not None:
         spec["max_atoms"] = int(max_atoms)
+    if symmetry != "none":
+        spec["symmetry"] = symmetry
     return spec
 
 
@@ -1305,6 +1330,7 @@ def build_stack(
     elastic: Optional[Sequence[Any]] = None,
     max_atoms: Optional[int] = None,
     yaml_files: Optional[bool] = None,
+    symmetry: str = "none",
 ) -> StackResult:
     """Build every commensurate N-layer cell by a tournament-tree reduction.
 
@@ -1343,6 +1369,12 @@ def build_stack(
       as the run goes, ``find`` filters in SQL, and ``final`` is read from disk when used).
     - ``yaml_files``: also write one YAML file per candidate; default True for csv, False for
       sqlite (:func:`~MLM.index.export_recipes` writes them later for chosen structures).
+    - ``symmetry``: ``"none"`` (default), ``"flip"`` or ``"flip+mirror"``: keep one stack of
+      each set of stacks that are the same structure turned upside down (and mirrored), and
+      search only what such a stack needs (:mod:`MLM.stack_symmetry`; ~4x less work for five
+      layers). For identical, rigid layers of a square or hexagonal lattice that are
+      themselves symmetric under these operations (graphene, hBN, MoS₂, ...), with the same
+      search parameters at every interface.
     - ``max_atoms``: atom budget of the final stack. It becomes ``max_cell_area`` = budget /
       (atoms per Å² of all layers, :func:`stack_atoms_per_area`) in every round, which is valid
       because the final cell is a supercell of every block below it. With ``n_step`` set, every
@@ -1376,12 +1408,14 @@ def build_stack(
         if not (isinstance(max_atoms, (int, np.integer)) and max_atoms > 0):
             raise ValueError(f"max_atoms must be a positive integer, got {max_atoms!r}")
         schedule = schedule.with_max_cell_area(max_atoms / stack_atoms_per_area(layers, search_dirs))
+    stack_symmetry = _stack_symmetry(symmetry, layers, plan, schedule, strain_limits)
     if dry_run:
         return _dry_run(layers, plan, schedule, run_dir, say)
 
     run_dir = Path(run_dir)
     store = RunStore(run_dir, index_format=index_format, yaml_files=yaml_files)
-    job = job_to_spec_dict(run_dir.name, layers, job_schedule, filters, run_dir, strain_limits, elastic, max_atoms)
+    job = job_to_spec_dict(run_dir.name, layers, job_schedule, filters, run_dir, strain_limits, elastic, max_atoms,
+                           symmetry)
     progress = _Progress(run_dir, job)
     if resume:
         progress.load_for_resume()
@@ -1443,7 +1477,8 @@ def build_stack(
 
             outcome = _run_step(list(blocks[step.lower]), list(blocks[step.upper_span]), params, filters, store,
                                 round_number, search_dirs, limits, workers, should_stop, report_search,
-                                _elastic_for(step, elastic), keep_records=not lazy)
+                                _elastic_for(step, elastic), keep_records=not lazy,
+                                pruning=None if stack_symmetry is None else (step, stack_symmetry))
             store.write_index()  # keep the index current after every step
             if outcome is None:  # stopped by the caller
                 stopped = True
@@ -1469,6 +1504,52 @@ def build_stack(
     final = blocks[(0, len(layers))]
     info.finish("finished", final_candidates=len(final))
     return StackResult(run_dir, plan, reports, final, dry_run=False)
+
+
+def _stack_symmetry(mode: str, layers: Sequence[MoireStructure], plan: list[list[Step]],
+                    schedule: SearchSchedule, strain_limits: Sequence[float]) -> Optional[StackSymmetry]:
+    """The flip/mirror pruning for ``build_stack(symmetry=mode)``, after checking it applies."""
+    if mode not in SYMMETRY_MODES:
+        raise ValueError(f"symmetry must be one of {SYMMETRY_MODES}, got {mode!r}")
+    if mode == "none" or len(layers) < 2:
+        return None
+
+    def refuse(reason: str) -> ValueError:
+        return ValueError(f"symmetry={mode!r} needs {reason}")
+
+    if len({layer.id for layer in layers}) != 1:
+        raise refuse("identical layers (the same POSCAR and material label)")
+    if any(strain_limits):
+        raise refuse("rigid layers (no strain limits)")
+    order = lattice_rotation_order(layers[0].lattice_vectors)
+    if order not in (4, 6):
+        raise refuse(f"a square or hexagonal lattice (this one has {order}-fold rotation symmetry)")
+    period = 360.0 / order
+    merges = [(number, step) for number, steps in enumerate(plan, start=1) for step in steps if not step.is_carry]
+    all_params = [schedule.params_for_step(number, step) for number, step in merges]
+    params = all_params[0]
+    if any(other != params for other in all_params[1:]):
+        raise refuse("the same search parameters at every interface (a flipped stack swaps the interfaces)")
+    if params.scanner != "fast":
+        raise refuse("scanner='fast'")
+    if params.merge_equivalent_twists != "none":
+        raise refuse("merge_equivalent_twists='none'")
+    if params.degmin < 0 or params.degmax > period:
+        raise refuse(f"a twist window inside 0–{period:g}° (got {params.degmin:g}–{params.degmax:g}°)")
+    mirror = mode == "flip+mirror"
+    if mirror:
+        twists = params.twists_in_window()
+        if params.twists is not None:
+            symmetric = all(np.isclose(twists, period - twist, atol=1e-6).any() for twist in twists)
+        else:
+            symmetric = abs(params.degmin + params.degmax - period) <= params.degstep
+        if not symmetric:
+            raise refuse(f"twists that are symmetric about {period / 2:g}° (t and {period:g}° − t)")
+    smallest_mode = params.n_step is not None and params.max_cell_area is None
+    margin = 0.0 if params.twists is not None else 2 * params.cluster_tol + params.degstep
+    # A narrowed twist window changes nothing found at the twists it keeps, except where a search
+    # stops at the smallest cell found (adaptive n range without a budget): no windows there.
+    return StackSymmetry.for_plan(plan, len(layers), period, mirror, windows=not smallest_mode, margin=margin)
 
 
 def _notify(callback: Optional[Callable[[dict[str, Any]], None]], round_number: int, step: Step,
@@ -1587,8 +1668,8 @@ TASKS_PER_WORKER = 8
 #: the ones it needs.
 SHARED_UPPERS_BYTES = 16_000_000
 
-#: (params, search_dirs, strain_limits, layer_elastic, the run directory's search dirs (for
-#: the index rows), (YAML wanted, JSON wanted), shared uppers or None): set once per worker
+#: (params, search_dirs, strain_limits, layer_elastic, pruning, the run directory's search dirs
+#: (for the index rows), (YAML wanted, JSON wanted), shared uppers or None): set once per worker
 #: process by :func:`_init_worker`.
 _STEP_CONTEXT: tuple[Any, ...] = ()
 
@@ -1609,6 +1690,30 @@ def _init_worker(context_file: str) -> None:
         _STEP_CONTEXT = pickle.load(handle)
 
 
+#: (step, flip/mirror pruning) of a step searched with ``symmetry``; None: no pruning.
+_Pruning = Optional[tuple[Step, StackSymmetry]]
+
+
+def _search_one(lower: MoireStructure, upper: MoireStructure, params: SearchParams,
+                search_dirs: Sequence[PathLike], strain_limits: tuple[float, float],
+                layer_elastic: Optional[Sequence[Optional[Elastic]]], pruning: _Pruning) -> list[MoireStructure]:
+    """One search of a step, with the flip/mirror pruning if any: skipped if a condition
+    on the two blocks fails, its twist window narrowed, and only blocks that can be part
+    of a representative stack kept (:mod:`MLM.stack_symmetry`)."""
+    if pruning is None:
+        return find_candidates(lower, upper, params, search_dirs, strain_limits, layer_elastic)
+    step, symmetry = pruning
+    window = symmetry.search_window(step, lower, upper)
+    if window is None:
+        return []
+    if np.isinf(window[0]) and np.isinf(window[1]):
+        window_or_none = None
+    else:
+        window_or_none = window
+    found = find_candidates(lower, upper, params, search_dirs, strain_limits, layer_elastic, window_or_none)
+    return [record for record in found if symmetry.keep_block(record, step.result)]
+
+
 #: A candidate with its YAML text, index row and JSON text (None: made by the store if needed).
 _Prepared = tuple[MoireStructure, Optional[str], Optional[dict[str, Any]], Optional[str]]
 
@@ -1620,13 +1725,12 @@ def _search_task(task: _Task) -> list[list[_Prepared]]:
     files, JSON for ``index.sqlite``), so the main process only writes: formatting them took
     most of its time and kept the workers waiting.
     """
-    params, search_dirs, strain_limits, layer_elastic, store_dirs, (want_yaml, want_json), shared_uppers = \
-        _STEP_CONTEXT
+    *search_context, store_dirs, (want_yaml, want_json), shared_uppers = _STEP_CONTEXT
     lowers, uppers, start, stop = task
     uppers = shared_uppers[start:stop] if uppers is None else uppers
     return [[(candidate, candidate.to_yaml_text() if want_yaml else None, prepare_row(candidate, store_dirs),
               candidate.to_json_text() if want_json else None)
-             for candidate in find_candidates(lower, upper, params, search_dirs, strain_limits, layer_elastic)]
+             for candidate in _search_one(lower, upper, *search_context)]
             for lower in lowers for upper in uppers]
 
 
@@ -1667,15 +1771,17 @@ def _run_step(
     on_search_done: Optional[Callable[[int, int], None]] = None,
     layer_elastic: Optional[Sequence[Optional[Elastic]]] = None,
     keep_records: bool = True,
+    pruning: _Pruning = None,
 ) -> Optional[tuple[list[str], list[MoireStructure], int]]:
     """All lower x upper searches of one step; store everything, return the passing ones.
 
     Searches run in ``workers`` processes when there are several; candidates are always
     stored in the same (lower, upper) order, so results do not depend on ``workers``.
     Returns (ids that passed, their records — empty unless ``keep_records`` —, number
-    found), or ``None`` if ``should_stop()`` ended the step early.
+    found), or ``None`` if ``should_stop()`` ended the step early. ``pruning``: the
+    flip/mirror pruning of the step (:func:`_search_one`).
     """
-    context = (params, tuple(search_dirs), strain_limits, layer_elastic)
+    context = (params, tuple(search_dirs), strain_limits, layer_elastic, pruning)
     n_searches = len(lowers) * len(uppers)
     n_workers = min(_resolve_workers(workers), n_searches)
 
@@ -1685,7 +1791,7 @@ def _run_step(
                 for upper in uppers:
                     if should_stop is not None and should_stop():
                         return
-                    yield [(candidate, None, None, None) for candidate in find_candidates(lower, upper, *context)]
+                    yield [(candidate, None, None, None) for candidate in _search_one(lower, upper, *context)]
             return
         share_uppers = len(pickle.dumps(uppers)) <= SHARED_UPPERS_BYTES
         tasks = _make_tasks(lowers, uppers, n_workers, share_uppers)

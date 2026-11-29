@@ -1,0 +1,41 @@
+id: graphene_5_35.57_35.57_24.43_24.43_f5abcf
+level: 4
+n_layers: 5
+material: [graphene, graphene, graphene, graphene, graphene]
+parents: [graphene_4_35.57_35.57_24.43_c6b7d5, graphene_1_5977bc]
+twist: 24.432697679
+lattice_vectors:
+- [-19.7383300928, 4.2734738222000015]
+- [-13.570101938799999, -14.9571583777]
+angle_between_vectors: 60.00000000035973
+residual: 1.5587920833636945e-10
+cumulative_residual: 1.5587920833636945e-10
+source_poscar: [moire_structures/graphene/graphene_monolayer.vasp, moire_structures/graphene/graphene_monolayer.vasp,
+  moire_structures/graphene/graphene_monolayer.vasp, moire_structures/graphene/graphene_monolayer.vasp,
+  moire_structures/graphene/graphene_monolayer.vasp]
+units: angstrom
+twist_sequence: [35.567302321, 35.567302321, 24.432697679, 24.432697679]
+layer_rotations: [0.0, 35.567302321, 60.0, 95.567302321, 120.0]
+layer_residuals: [1.7763568394002505e-15, 1.409144530920673e-10, 1.558756915118204e-10,
+  2.9404189776360925e-10, 1.5587920833636945e-10]
+coefficients:
+  lower:
+  - [1, 0]
+  - [0, 1]
+  upper:
+  - [2, 9]
+  - [-7, 2]
+layer_strains:
+- - [0.0, 0.0]
+  - [0.0, 0.0]
+- - [0.0, 0.0]
+  - [0.0, 0.0]
+- - [0.0, 0.0]
+  - [0.0, 0.0]
+- - [0.0, 0.0]
+  - [0.0, 0.0]
+- - [0.0, 0.0]
+  - [0.0, 0.0]
+strain_energy: null
+search_box: {nmin: -1, nmax: 2, stopped_by: budget}
+schema_version: 4
