@@ -821,3 +821,10 @@ small symmetric twist set walked through the tournament for 2–6 layers, with a
 mirror: exactly the representative of each class survives every skip, window and filter;
 reduced runs (5 layers on 3 workers, flip only, 4 and 3 layers, a twist grid) keep exactly
 the representatives of the full run; refused cases; spec and resume.
+
+**80 000 atoms** (the test after step 4; both runs with 18 processes): searching every stack,
+2 206 bilayer twists, 4 866 436 round-2 searches, **386 536 five-layer stacks** (99 702
+distinct) in 31 min, 1.0 GB peak memory, 596 MB on disk (v0.2: ≥ 359 666 and 1.4 h, 10.2 GB).
+With `symmetry="flip+mirror"`: 2 433 218 round-2 searches, 99 702 stacks kept (one per class;
+their class sizes add up to 386 536) in 10 min, 0.42 GB, 158 MB; exactly the representatives
+of the full run, and every stored record one the full run found.
