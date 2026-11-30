@@ -13,13 +13,63 @@ Shallcross, Sharma & Pankratov, PRL 101, 056803 (2008)): for coprime integers 0 
 
 and the shared cell holds S primitive cells, or S/3 if 3 divides n − m. θ and 60° − θ
 (the mirror image) are both commensurate.
+
+Square lattice (the same argument with Gaussian integers z = m + i·n, rotation z/z̄): for
+coprime integers 0 < n < m,
+
+    cos θ = (m² − n²)/S,   sin θ = 2mn/S,   S = m² + n²,
+
+and the shared cell holds S primitive cells, or S/2 if m and n are both odd. θ and 90° − θ
+are both commensurate.
 """
 
 from __future__ import annotations
 
 import math
+from typing import Optional
 
 import numpy as np
+
+
+def twist_cells(lattice: str, max_cells: float, degmin: float = 0.0,
+                degmax: Optional[float] = None) -> dict[float, int]:
+    """{twist (deg, 9 decimals): primitive cells per layer of the shared cell} for two
+    identical ``"hexagonal"`` or ``"square"`` layers, every twist in ``[degmin, degmax)``
+    (default: up to 60° / 90°) with at most ``max_cells`` cells.
+
+    >>> sorted(twist_cells("hexagonal", 13).items())   # 21.79° and 38.21°: 7 cells; 27.80° and 32.20°: 13
+    [(21.786789298, 7), (27.795772496, 13), (32.204227504, 13), (38.213210702, 7)]
+    """
+    if lattice == "hexagonal":
+        period, top = 60.0, int(math.sqrt(3 * max_cells)) + 3  # S <= 3·cells, S > m², S > (n − m)²
+        pairs = ((m, n) for m in range(1, top) for n in range(m + 1, m + top))
+    elif lattice == "square":
+        period, top = 90.0, int(math.sqrt(2 * max_cells)) + 2  # S <= 2·cells and S > m²
+        pairs = ((n, m) for m in range(2, top) for n in range(1, m))
+    else:
+        raise ValueError(f"lattice must be 'hexagonal' or 'square', got {lattice!r}")
+    high = period if degmax is None else degmax
+    found: dict[float, int] = {}
+    for small, large in pairs:
+        if math.gcd(small, large) != 1:
+            continue
+        if lattice == "hexagonal":
+            m, n = small, large
+            size = n * n + n * m + m * m
+            cells = size // 3 if (n - m) % 3 == 0 else size
+            theta = math.degrees(math.atan2(math.sqrt(3) * (n * n - m * m), n * n + 4 * n * m + m * m))
+        else:
+            n, m = small, large
+            size = m * m + n * n
+            cells = size // 2 if (m % 2 == 1 and n % 2 == 1) else size
+            theta = math.degrees(math.atan2(2 * m * n, m * m - n * n))
+        if cells > max_cells:
+            continue
+        for twist in (theta, period - theta):
+            if degmin <= twist < high:
+                key = round(twist, 9)  # different (m, n) can give the same twist
+                found[key] = min(cells, found.get(key, cells))
+    return found
 
 
 def hexagonal_twists(max_cells: float, degmin: float = 0.0, degmax: float = 60.0) -> np.ndarray:
@@ -34,18 +84,16 @@ def hexagonal_twists(max_cells: float, degmin: float = 0.0, degmax: float = 60.0
     >>> len(hexagonal_twists(500, 0.5, 59.5)), len(hexagonal_twists(1000, 0.5, 59.5))
     (138, 274)
     """
-    twists = set()
-    top = int(math.sqrt(3 * max_cells)) + 3  # S <= 3·cells, and S > m², S > (n − m)²: bounds m and n − m
-    for m in range(1, top):
-        for n in range(m + 1, m + top):
-            if math.gcd(m, n) != 1:
-                continue
-            size = n * n + n * m + m * m
-            cells = size // 3 if (n - m) % 3 == 0 else size
-            if cells > max_cells:
-                continue
-            theta = math.degrees(math.atan2(math.sqrt(3) * (n * n - m * m), n * n + 4 * n * m + m * m))
-            for twist in (theta, 60.0 - theta):
-                if degmin <= twist < degmax:
-                    twists.add(round(twist, 9))  # different (m, n) can give the same twist
-    return np.array(sorted(twists))
+    return np.array(sorted(twist_cells("hexagonal", max_cells, degmin, degmax)))
+
+
+def square_twists(max_cells: float, degmin: float = 0.0, degmax: float = 90.0) -> np.ndarray:
+    """Every twist (deg, in ``[degmin, degmax)``) at which two identical square layers share
+    a cell of at most ``max_cells`` primitive cells (per layer), sorted.
+
+    >>> [round(t, 2) for t in square_twists(13).tolist()]
+    [22.62, 36.87, 53.13, 67.38]
+    >>> len(square_twists(200, 0.5, 89.5))  # = a 0.001° grid search of a BTO bilayer
+    64
+    """
+    return np.array(sorted(twist_cells("square", max_cells, degmin, degmax)))

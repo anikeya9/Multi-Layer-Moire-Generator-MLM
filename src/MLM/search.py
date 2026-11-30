@@ -38,7 +38,7 @@ from typing import Any, Callable, Optional, Sequence, Union
 import numpy as np
 import yaml
 
-from MLM import fastscan
+from MLM import exact_scan, fastscan
 from MLM.index import SPEC_FILENAME, RecordList, RunStore, get_many, prepare_row
 from MLM.match import run_and_filter
 from MLM.runinfo import RunInfo
@@ -61,7 +61,7 @@ SCANNERS = ("fast", "match")
 
 #: ``SearchParams`` fields added after the stack-spec format was fixed; left out of
 #: saved specs while unset (``None``), so older runs still resume.
-OPTIONAL_PARAMS = ("n_step", "n_limit", "max_cell_area", "twists")
+OPTIONAL_PARAMS = ("n_step", "n_limit", "max_cell_area", "twists", "algebraic")
 
 
 @dataclass(frozen=True)
@@ -125,6 +125,10 @@ class SearchParams:
       layer, within ``[degmin, degmax)``) instead of the grid ``degmin:degstep:degmax``;
       e.g. the exact commensurate twists of :mod:`MLM.commensurate`. Use a tight ``dtol``
       (1e-6) with exact twists: true matches are then exact, chance near-matches are not.
+    - ``algebraic`` — with exact ``twists``, two rigid blocks of the same hexagonal or square
+      layer are searched by integer norms (:mod:`MLM.exact_scan`: the same matches, without
+      testing every lattice point at every twist). ``None`` (default): wherever that applies,
+      else the numerical scan; ``False``: always the numerical scan; ``True``: required.
 
     >>> SearchParams(degmin=22.0, degmax=23.0, nmin=-10, nmax=10, goodangles=(90.0,))
     SearchParams(degmin=22.0, degmax=23.0, degstep=0.01, dtol=0.0005, nmin=-10, nmax=10, ...)
@@ -150,6 +154,7 @@ class SearchParams:
     n_limit: Optional[int] = None
     max_cell_area: Optional[float] = None
     twists: Optional[tuple[float, ...]] = None
+    algebraic: Optional[bool] = None
 
     def __post_init__(self) -> None:
         # Accept lists from YAML but store an (immutable, hashable) tuple.
@@ -169,6 +174,10 @@ class SearchParams:
             raise ValueError(f"max_cell_area must be > 0 (Å²), got {self.max_cell_area!r}")
         if self.scanner == "match" and (self.n_step is not None or self.twists is not None):
             raise ValueError("n_step / twists need scanner='fast' (match.run scans one fixed box on a grid)")
+        if self.algebraic is not None and not isinstance(self.algebraic, bool):
+            raise ValueError(f"algebraic must be None, True or False, got {self.algebraic!r}")
+        if self.algebraic and self.twists is None:
+            raise ValueError("algebraic=True needs exact twists (the integer-norm search finds exact coincidences)")
         if self.degmax <= self.degmin or self.degstep <= 0:
             raise ValueError(f"need degmin < degmax and degstep > 0, got {self.degmin}, {self.degmax}, {self.degstep}")
         if self.merge_equivalent_twists not in MERGE_MODES:
@@ -221,7 +230,7 @@ class SearchParams:
         """
         if self.twists is None:
             return np.arange(self.degmin, self.degmax, self.degstep)
-        return np.array([t for t in self.twists if self.degmin <= t < self.degmax], dtype=float)
+        return _twists_in(self.twists, self.degmin, self.degmax).copy()
 
     def angles_for(self, lower: MoireStructure,
                    twist_window: Optional[tuple[float, float]] = None) -> np.ndarray:
@@ -256,6 +265,14 @@ class SearchParams:
         n_angles = len(self.twists_in_window())
         n_side = self.nmax - self.nmin - 1  # range(nmin, nmax) without the 0
         return int(n_angles * n_side * n_side)
+
+
+
+@lru_cache(maxsize=64)
+def _twists_in(twists: tuple[float, ...], degmin: float, degmax: float) -> np.ndarray:
+    """``twists`` in ``[degmin, degmax)`` as an array, once per parameter set (thousands of
+    exact twists, filtered for every search, took a quarter of a search's time)."""
+    return np.array([t for t in twists if degmin <= t < degmax], dtype=float)
 
 
 @dataclass(frozen=True)
@@ -527,7 +544,8 @@ def _rotation_order(raw: bytes, shape: tuple[int, ...], tol: float) -> int:
     for order in (6, 4, 3):
         rotated = rotation_matrix_2d(360.0 / order) @ basis
         coordinates = np.linalg.solve(basis, rotated)
-        if np.allclose(coordinates, np.round(coordinates), atol=tol):
+        rounded = np.round(coordinates)
+        if bool((np.abs(coordinates - rounded) <= tol + 1e-5 * np.abs(rounded)).all()):  # np.allclose, faster
             return order
     return 2
 
@@ -808,16 +826,15 @@ def find_candidates(
             cap = STRAINED_MATCHES_PER_ANGLE if strained else 25
         else:
             cap = params.max_matches_per_angle  # type: ignore[assignment]  # int or None (validated)
+        angles = params.angles_for(lower, twist_window)
+        scan = _scanner(lower, upper, params, angles, tolerance, relative, strained, search_dirs)
         if params.n_step is None or strained:
             points = fastscan.lattice_points(params.nmin, params.nmax, params.include_axes)
-            rows = fastscan.scan_points(lower.lattice_vectors.T, upper.lattice_vectors.T,
-                                        params.angles_for(lower, twist_window), tolerance, points, cap, relative,
-                                        inverse=True)
-            results = _filter_rows(lower, rows, params.goodangles)
+            results = _filter_rows(lower, scan(points, cap), params.goodangles)
             if params.n_step is not None:  # adaptive range is for rigid searches; strained ones keep the box
                 search_box = {"nmin": params.nmin, "nmax": params.nmax, "stopped_by": "fixed (strained)"}
         else:
-            results, search_box = _adaptive_scan(lower, upper, params, cap, twist_window)
+            results, search_box = _adaptive_scan(lower, upper, params, cap, scan)
     cells = cells_from_run(results, offset=twist_offset(lower))
     if params.max_cell_area is not None:
         cells = [cell for cell in cells if abs(np.linalg.det(cell.vectors)) <= params.max_cell_area * (1 + 1e-9)]
@@ -880,9 +897,9 @@ def cells_have_equal_sides(lower: MoireStructure, upper: MoireStructure, params:
         return False
     orders = (lattice_rotation_order(lower.lattice_vectors), lattice_rotation_order(upper.lattice_vectors))
     if orders == (6, 6):
-        return all(np.isclose(g, 60.0) or np.isclose(g, 120.0) for g in params.goodangles)
+        return all(abs(g - 60.0) < 1e-8 or abs(g - 120.0) < 1e-8 for g in params.goodangles)
     if orders == (4, 4):
-        return all(np.isclose(g, 90.0) for g in params.goodangles)
+        return all(abs(g - 90.0) < 1e-8 for g in params.goodangles)
     return False
 
 
@@ -917,8 +934,54 @@ def _smallest_m_beyond(area: float, coefficient: float, power: int) -> int:
     return m
 
 
+#: ``scan(points, cap)`` -> rows of ``fastscan.scan_points`` for one search (:func:`_scanner`).
+_Scan = Callable[[np.ndarray, Optional[int]], list[dict[str, Any]]]
+
+
+def _scanner(lower: MoireStructure, upper: MoireStructure, params: SearchParams, angles: np.ndarray,
+             tolerance: float, relative: float, strained: bool, search_dirs: Sequence[PathLike]) -> _Scan:
+    """The scan of one search: by integer norms where :func:`_exact_lattices` allows it
+    (unless ``params.algebraic is False``), else numerically (``fastscan.scan_points``)."""
+    A, G = lower.lattice_vectors.T, upper.lattice_vectors.T
+    exact = None
+    if params.algebraic is not False and not strained and relative == 0 and params.twists is not None:
+        exact = _exact_lattices(lower, upper, search_dirs)
+    if params.algebraic and exact is None:
+        raise ValueError(f"algebraic=True, but {lower.id} + {upper.id} are not rigid blocks of one hexagonal or "
+                         f"square layer searched at exact twists")
+    if exact is not None:
+        root, KA, KG = exact
+        return lambda points, cap: exact_scan.scan_points_exact(A, G, KA, KG, root, angles, tolerance, points, cap)
+    return lambda points, cap: fastscan.scan_points(A, G, angles, tolerance, points, cap, relative, inverse=True)
+
+
+@lru_cache(maxsize=256)
+def _root_lattice(poscar: str, search_dirs: tuple[str, ...]) -> Optional[exact_scan.RootLattice]:
+    try:
+        return exact_scan.root_lattice(read_primitive(poscar, search_dirs)["in_plane"])
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def _exact_lattices(lower: MoireStructure, upper: MoireStructure, search_dirs: Sequence[PathLike]
+                    ) -> Optional[tuple[exact_scan.RootLattice, np.ndarray, np.ndarray]]:
+    """(root lattice, integer cell coordinates of lower and upper) if both blocks are rigid
+    stacks of one hexagonal or square layer, else None."""
+    poscars = set(lower.source_poscar) | set(upper.source_poscar)
+    if len(poscars) != 1 or lower.is_strained or upper.is_strained or lower.units != upper.units:
+        return None
+    root = _root_lattice(str(poscars.pop()), tuple(str(d) for d in search_dirs))
+    if root is None:
+        return None
+    KA = exact_scan.integer_coordinates(lower.lattice_vectors, root)
+    KG = exact_scan.integer_coordinates(upper.lattice_vectors, root)
+    if KA is None or KG is None:
+        return None
+    return root, KA, KG
+
+
 def _adaptive_scan(lower: MoireStructure, upper: MoireStructure, params: SearchParams, cap: Optional[int],
-                   twist_window: Optional[tuple[float, float]] = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+                   scan: _Scan) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """``run_and_filter`` results with the n range grown per search (``params.n_step``).
 
     - With ``max_cell_area``: the box is the smallest one outside which every cell is
@@ -934,8 +997,6 @@ def _adaptive_scan(lower: MoireStructure, upper: MoireStructure, params: SearchP
     larger cells than reported may exist).
     """
     assert params.n_step is not None and params.n_limit is not None
-    A, G = lower.lattice_vectors.T, upper.lattice_vectors.T
-    angles = params.angles_for(lower, twist_window)
     coefficient, power = _area_bound_form(lower, params.goodangles, cells_have_equal_sides(lower, upper, params))
     n_limit = params.n_limit
     lowest, highest = -n_limit, n_limit + 1  # |n| <= n_limit, as range(lowest, highest)
@@ -947,8 +1008,7 @@ def _adaptive_scan(lower: MoireStructure, upper: MoireStructure, params: SearchP
         m = min(_smallest_m_beyond(params.max_cell_area, coefficient, power), highest)
         lo, hi = max(1 - m, lowest), min(m, highest)
         reason = "budget" if bound(lo, hi) > params.max_cell_area else "n_limit"
-        points = fastscan.lattice_points(lo, hi, params.include_axes)
-        rows = fastscan.scan_points(A, G, angles, params.dtol, points, cap, inverse=True)
+        rows = scan(fastscan.lattice_points(lo, hi, params.include_axes), cap)
         return _filter_rows(lower, rows, params.goodangles), {"nmin": lo, "nmax": hi, "stopped_by": reason}
 
     lo, hi = params.nmin, params.nmax
@@ -956,7 +1016,7 @@ def _adaptive_scan(lower: MoireStructure, upper: MoireStructure, params: SearchP
     rows = []
     while True:
         shell = fastscan.shell_points((lo, hi), scanned, params.include_axes)
-        rows.extend(fastscan.scan_points(A, G, angles, params.dtol, shell, None, inverse=True))
+        rows.extend(scan(shell, None))
         results = _filter_rows(lower, fastscan.cap_per_angle(rows, cap), params.goodangles)
         cells = cells_from_run(results)
         if cells and bound(lo, hi) > min(abs(np.linalg.det(c.vectors)) for c in cells) * (1 + 1e-9):
@@ -1204,6 +1264,7 @@ class StepReport:
     n_passed: Optional[int] = None  # of which passed the filters
     seconds: Optional[float] = None
     cost_per_search: Optional[int] = None
+    n_predicted: Optional[int] = None  # dry run: candidates known in closed form (_predicted_bilayers)
 
     @property
     def n_searches(self) -> Optional[int]:
@@ -1227,6 +1288,8 @@ class StepReport:
         text = f"round {self.round_number}: {self.step}: {count(self.n_lower)} x {count(self.n_upper)} = {searches}"
         if self.n_found is not None:
             text += f" -> {self.n_found} candidates, {self.n_passed} passed filters ({self.seconds:.1f} s)"
+        elif self.n_predicted is not None:
+            text += f" -> {self.n_predicted} candidates (exact, closed form)"
         return text
 
 
@@ -1410,7 +1473,7 @@ def build_stack(
         schedule = schedule.with_max_cell_area(max_atoms / stack_atoms_per_area(layers, search_dirs))
     stack_symmetry = _stack_symmetry(symmetry, layers, plan, schedule, strain_limits)
     if dry_run:
-        return _dry_run(layers, plan, schedule, run_dir, say)
+        return _dry_run(layers, plan, schedule, run_dir, say, search_dirs, strain_limits, stack_symmetry)
 
     run_dir = Path(run_dir)
     store = RunStore(run_dir, index_format=index_format, yaml_files=yaml_files)
@@ -1550,6 +1613,46 @@ def _stack_symmetry(mode: str, layers: Sequence[MoireStructure], plan: list[list
     # A narrowed twist window changes nothing found at the twists it keeps, except where a search
     # stops at the smallest cell found (adaptive n range without a budget): no windows there.
     return StackSymmetry.for_plan(plan, len(layers), period, mirror, windows=not smallest_mode, margin=margin)
+
+
+class _TwistsOnly:
+    """What :meth:`StackSymmetry.keep_block` reads of a block: its interface twists."""
+
+    def __init__(self, twists: list[float]) -> None:
+        self.interface_twists = twists
+
+
+def _predicted_bilayers(lower: MoireStructure, upper: MoireStructure, params: SearchParams, step: Step,
+                        search_dirs: Sequence[PathLike], strained: bool,
+                        symmetry: Optional[StackSymmetry]) -> Optional[int]:
+    """The number of bilayers a round-1 search finds, in closed form, or None if unknown.
+
+    Known for two identical rigid hexagonal (good angles 60°/120°) or square (90°) layers
+    searched at exact ``twists`` with an atom budget and an adaptive n range (so the search is
+    complete): one bilayer per twist whose shared cell (:func:`~MLM.commensurate.twist_cells`)
+    fits the budget, less those the flip/mirror pruning drops.
+    """
+    from MLM.commensurate import twist_cells
+
+    if (strained or params.twists is None or params.max_cell_area is None or params.n_step is None
+            or params.keep_supercells or not params.dedupe or params.merge_equivalent_twists != "none"
+            or params.scanner != "fast"):
+        return None
+    exact = _exact_lattices(lower, upper, search_dirs)
+    if exact is None or not (lower.is_root and upper.is_root):
+        return None
+    root = exact[0]
+    kind = "square" if root.cross == 0 else "hexagonal"
+    if not cells_have_equal_sides(lower, upper, params):  # rhombic (hexagonal) / square cells only
+        return None
+    cell_area = abs(np.linalg.det(np.array(root.basis)))
+    max_cells = params.max_cell_area * (1 + 1e-9) / cell_area
+    window = params.twists_in_window()
+    cells = twist_cells(kind, max_cells, float(window.min()) - 1e-6, float(window.max()) + 1e-6) if len(window) else {}
+    fitting = [twist for twist in window.tolist() if round(twist, 9) in cells]
+    if symmetry is not None:
+        fitting = [twist for twist in fitting if symmetry.keep_block(_TwistsOnly([twist]), step.result)]  # type: ignore[arg-type]
+    return len(fitting)
 
 
 def _notify(callback: Optional[Callable[[dict[str, Any]], None]], round_number: int, step: Step,
@@ -1855,8 +1958,12 @@ def _dry_run(
     schedule: SearchSchedule,
     run_dir: PathLike,
     say: Callable[[str], None],
+    search_dirs: Sequence[PathLike] = (),
+    strain_limits: Sequence[float] = (),
+    symmetry: Optional[StackSymmetry] = None,
 ) -> StackResult:
-    """Describe the work without searching: only round-1 counts are known (1 x 1)."""
+    """Describe the work without searching. Round 1 has 1 x 1 searches; its results — and so
+    the searches of round 2 — are known exactly where :func:`_predicted_bilayers` applies."""
     reports = []
     known: dict[Span, Optional[int]] = {(i, i + 1): 1 for i in range(len(layers))}
     for round_number, steps in enumerate(plan, start=1):
@@ -1866,8 +1973,18 @@ def _dry_run(
             report = StepReport(round_number, step, known[step.lower],
                                 None if step.is_carry else known[step.upper_span],
                                 cost_per_search=None if step.is_carry else params.estimated_cost())
-            # After a search the candidate count is unknown; a carried block keeps its count.
-            next_known[step.result] = known[step.lower] if step.is_carry else None
+            # After a search the candidate count is unknown (except bilayers of identical layers);
+            # a carried block keeps its count.
+            if step.is_carry:
+                next_known[step.result] = known[step.lower]
+            else:
+                predicted = None
+                if round_number == 1:
+                    limits = [strain_limits[i] if strain_limits else 0.0 for i in range(step.lower[0], step.result[1])]
+                    predicted = _predicted_bilayers(layers[step.lower[0]], layers[step.upper_span[0]], params,
+                                                    step, search_dirs, any(limits), symmetry)
+                report.n_predicted = predicted
+                next_known[step.result] = predicted
             reports.append(report)
         known = next_known
     result = StackResult(Path(run_dir), plan, reports, final=[], dry_run=True)

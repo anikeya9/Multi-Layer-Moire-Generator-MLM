@@ -542,7 +542,10 @@ on `with-straining` use `python -m MLM` instead of `mlm`.)
 | `SearchParams(...)`, `SearchSchedule(default, rounds={}, interfaces={})` | what to search |
 | `Filters(max_residual=, max_layer_residual=, max_strain_energy=)` | what to keep |
 | `build_stack(layers, schedule, filters, run_dir=, strain_limits=, elastic=, workers=, resume=, dry_run=, max_atoms=, index_format=, yaml_files=)` | run a job |
-| `SearchParams(n_step=, n_limit=, max_cell_area=, twists=)`, `hexagonal_twists(max_cells)` | adaptive range, budget, exact twists (`algorithm-updates`) |
+| `SearchParams(n_step=, n_limit=, max_cell_area=, twists=)`, `hexagonal_twists(max_cells)`, `square_twists(max_cells)` | adaptive range, budget, exact twists (`algorithm-updates`) |
+| `twist_cells("hexagonal"/"square", max_cells)` | {exact twist: cells of the shared cell} (closed form) |
+| `build_stack(..., symmetry="flip+mirror")` | one stack per flipped/mirrored class (identical layers) |
+| `SearchParams(algebraic=None/False/True)` | integer-norm search of identical hexagonal/square layers (default: where it applies) |
 | `run_stack_spec("spec.yaml")` | run a stack spec |
 | `load_index`, `find`, `get`, `get_many`, `lineage` | jump to structures |
 | `export_recipes(run_dir, ids)` | YAML files of an SQLite run, on demand (`algorithm-updates`) |

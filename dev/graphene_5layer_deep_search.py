@@ -162,6 +162,8 @@ def main() -> int:
                              "graphene twists, found in closed form; same structures, much faster, ~0 residual)")
     parser.add_argument("--index-format", choices=["csv", "sqlite"], default="sqlite",
                         help="csv for small runs that are kept in git (examples/runs/graphene_5layer)")
+    parser.add_argument("--scan", choices=["auto", "numerical"], default="auto",
+                        help="auto: exact integer-norm search (MLM.exact_scan); numerical: solve at every twist")
     parser.add_argument("--symmetry", choices=SYMMETRY_MODES, default="flip+mirror",
                         help="search one stack per flipped/mirrored class (default) or every stack (none)")
     parser.add_argument("--resume", action="store_true")
@@ -195,11 +197,12 @@ def main() -> int:
     # could otherwise pose as a smaller cell at the same twist and hide the real one in the de-duplication.
     base = SearchParams(degmin=args.degmin, degmax=args.degmax, degstep=args.degstep, goodangles=(60.0,),
                         include_axes=True, dtol=5e-4 if args.grid else 1e-6,
-                        n_step=args.n_step, n_limit=args.n_limit, twists=twists)
+                        n_step=args.n_step, n_limit=args.n_limit, twists=twists,
+                        algebraic=False if args.scan == "numerical" else None)
     filters = Filters(max_residual=args.max_residual, max_layer_residual=args.max_residual)
     twist_text = "0.001° grid" if args.grid else f"{len(twists or ())} exact bilayer twists"
     print(f"5-layer graphene, {args.degmin}-{args.degmax}°, {twist_text}, budget {args.max_atoms} atoms, "
-          f"n_limit {args.n_limit}, symmetry {args.symmetry}, {args.workers} workers", flush=True)
+          f"n_limit {args.n_limit}, symmetry {args.symmetry}, scan {args.scan}, {args.workers} workers", flush=True)
 
     last = {"t": 0.0}
 

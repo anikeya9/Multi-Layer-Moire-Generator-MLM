@@ -26,14 +26,14 @@ MLM does that fast, for any Bravais lattice, and — unlike the existing bilayer
 
 `examples/runs/graphene_5layer` contains **all 382 five-layer graphene stacks with fewer than 1000 atoms** (111 distinct up to flipping and mirroring), with any twist from 0.5° to 59.5° at each of the four interfaces, plus VASP files of the 111 distinct stacks (3.35 Å between sheets, every file checked). 53 of them have four different interface twists; the smallest has 490 atoms (16.43°, 43.57°, 38.21°, 21.79°).
 
-The same search (`dev/graphene_5layer_deep_search.py`: exact commensurate twists in closed form, search ranges sized to the atom budget, and flipped/mirrored stacks searched only once) scales to large cells on a laptop:
+The same search (`dev/graphene_5layer_deep_search.py`: exact commensurate twists in closed form, an exact integer (Eisenstein-norm) search of the lattices, search ranges sized to the atom budget, and flipped/mirrored stacks searched only once) scales to large cells on a laptop:
 
 | atom budget | bilayer twists | five-layer stacks | distinct | time | memory |
 |---|---|---|---|---|---|
 | 1 000 | 28 | 382 | 111 | 4 s | 0.2 GB |
-| 10 000 | 274 | 14 182 | 3 801 | 10 s | 0.2 GB |
-| 40 000 | 1 098 | 143 358 | 37 201 | 1.4 min | 0.4 GB |
-| 80 000 | 2 206 | 386 536 | 99 702 | 10 min | 0.4 GB |
+| 10 000 | 274 | 14 182 | 3 801 | 8 s | 0.2 GB |
+| 40 000 | 1 098 | 143 358 | 37 201 | 54 s | 0.3 GB |
+| 80 000 | 2 206 | 386 536 | 99 702 | 2.8 min | 0.4 GB |
 
 (18 processes on a 20-thread laptop CPU.) Every count is complete: each search covers the whole atom budget, and the runs that searched every stack (31 min at 80 000 atoms) find exactly these numbers. Version 0.2 reported fewer stacks above 20 000 atoms (its stop rule ended a few searches early) and slightly more distinct ones (its rounded twists split some classes); see `docs/IMPLEMENTATION_NOTES.md` §10.
 

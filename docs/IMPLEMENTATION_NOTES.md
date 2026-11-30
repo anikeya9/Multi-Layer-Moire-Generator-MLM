@@ -828,3 +828,59 @@ distinct) in 31 min, 1.0 GB peak memory, 596 MB on disk (v0.2: ≥ 359 666 and 1
 With `symmetry="flip+mirror"`: 2 433 218 round-2 searches, 99 702 stacks kept (one per class;
 their class sizes add up to 386 536) in 10 min, 0.42 GB, 158 MB; exactly the representatives
 of the full run, and every stored record one the full run found.
+
+### 10.5 Step 5 — exact (integer-norm) search of identical hexagonal and square layers
+
+The points of a hexagonal lattice are Eisenstein integers p + qω, those of a square lattice
+Gaussian integers p + qi; every rigid block of one such layer has cell vectors of that form
+in the frame of its bottom layer, with integer norms N = p² ± pq + q² or p² + q² (squared
+length in units of the lattice constant). A rotation can map an upper-block point onto a
+lower-block point only if both have the same norm. `MLM.exact_scan.scan_points_exact`
+therefore pairs equal norms instead of solving for every lattice point at every twist:
+
+1. integer coordinates of both cells in the root lattice (`integer_coordinates`), the norms
+   of the lower points of the box (the same box as before: budget, shells, fixed);
+2. the upper points with those norms within the same radius (cached in steps of 25 %);
+3. the rotation of each equal-norm pair, kept if it is one of the exact twists searched;
+4. the rows `fastscan.scan_points` builds for those angles — same matches, order and
+   per-angle cap — so filters, de-duplication, records and ids are unchanged.
+
+Cost ~ (points + upper points), not points x twists. `SearchParams.algebraic`: `None`
+(default) uses it wherever it applies — exact `twists`, both blocks rigid stacks of the same
+hexagonal or square layer, no relative tolerance — and the numerical scan otherwise
+(heterostructures, strain, grids, other lattices); `False` always scans numerically, `True`
+requires it. `dev/graphene_5layer_deep_search.py --scan numerical` compares.
+
+- **`square_twists`** (`MLM.commensurate`): the closed form for square lattices (θ = 2
+  atan(n/m), S = m² + n² cells, S/2 if m, n both odd), the analogue of `hexagonal_twists`;
+  equal one-to-one to a 0.001° grid search of a BTO bilayer (64 twists up to 200 cells, 126
+  up to 400; graphene 164 up to 600). `twist_cells(lattice, max_cells)` gives each twist's cell.
+- **Exact size prediction**: the dry run (`build_stack(dry_run=True)`) now gives the number of
+  bilayers of round 1 in closed form for identical hexagonal/square layers at exact twists
+  with a budget (also after the flip/mirror pruning), and so the exact number of round-2
+  searches (5-layer graphene, 1000 atoms: 28 and 14 bilayers, 392 searches).
+- Smaller fixes found while profiling: the exact twists in the window are filtered once per
+  parameter set (it was a Python loop over thousands of twists in every search, a quarter of
+  its time); the lattice-symmetry test no longer calls `np.allclose` (same tolerance).
+
+Five-layer graphene, `--symmetry flip+mirror`, 18 processes; the index of the two scans is
+identical in every record and column:
+
+| atom budget | numerical | integer norms | round 2 | rows |
+|---|---|---|---|---|
+| 10 000 | 7.8 s | 7.9 s | 3.4 → 3.5 s | 5 262 |
+| 40 000 | 77 s | 54 s | 54 → 33 s | 46 391 |
+| 80 000 | 8.7 min | **2.8 min** | 475 → 120 s | 121 659 |
+
+Up to 10 000 atoms (274 twists) the time is fixed costs (start-up, round 3, records); the
+gain grows with the number of twists (2 206 at 80 000 atoms). Round 3 (4-layer block + one
+layer) now takes about as long as round 2 would need to be halved again: its cost is
+building and storing the 99 702 records, not the scan.
+
+**Checks** (`tests/test_exact_scan.py`, 21 tests; 266 in total): `square_twists` against a grid
+search; root lattices and integer coordinates; the exact rows equal the numerical scan's for
+graphene and BTO (lower: layer, bilayers, 4-layer blocks; upper: layer and bilayers; box and
+shell points; capped and not); `find_candidates` gives the same records and search boxes in
+budget, smallest and fixed-box mode; whole 4-layer runs (graphene, BTO) give the same index;
+strained searches, heterostructures and grids use the numerical scan, `algebraic=True`
+refuses them; the dry run predicts round 1 exactly (and not where it cannot).
