@@ -200,11 +200,13 @@ def kernels() -> None:
         tests = len(angles) * points.shape[1]
         print(f"\n{name}: {len(angles)} angles x {points.shape[1]} points = {tests:.2e} tests")
         results = {}
-        for label, function, args in (("cpu (1 process)", cpu, ()), ("gpu-numpy fp64", gpu_numpy, ()),
-                                      ("gpu-fused fp64", gpu_fused, ()), ("gpu-fused fp32 + fp64 check", gpu_fused, (True,))):
+        variants = (("cpu (1 process)", cpu, ()), ("gpu-numpy fp64", gpu_numpy, ()),
+                    ("gpu-fused fp64", gpu_fused, ()), ("gpu-fused fp32 + fp64 check", gpu_fused, (True,)))
+        for label, function, args in variants:
             if label.startswith("cpu") and tests > 3e9:
                 continue  # too slow for a quick benchmark; scaled from the smaller cases
-            seconds, found = timed(function, G, A, angles, points, tol, *args, repeat=1 if label.startswith("cpu") else 3)
+            repeat = 1 if label.startswith("cpu") else 3
+            seconds, found = timed(function, G, A, angles, points, tol, *args, repeat=repeat)
             results[label] = seconds
             print(f"  {label:30s} {seconds:8.3f} s  {tests / seconds:9.2e} tests/s  matches {found}")
         if "cpu (1 process)" in results:
@@ -277,7 +279,7 @@ def stack_benchmark() -> None:
 
     from MLM import search
     from MLM.index import load_index
-    from MLM.search import Filters, SearchParams, SearchSchedule, build_stack, stack_atoms_per_area
+    from MLM.search import Filters, SearchParams, SearchSchedule, build_stack
     from MLM.structure import MoireStructure
 
     root = MoireStructure.from_poscar("moire_structures/graphene/graphene_monolayer.vasp", "graphene")
