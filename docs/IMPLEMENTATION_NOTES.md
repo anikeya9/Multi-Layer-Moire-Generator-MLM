@@ -884,3 +884,48 @@ shell points; capped and not); `find_candidates` gives the same records and sear
 budget, smallest and fixed-box mode; whole 4-layer runs (graphene, BTO) give the same index;
 strained searches, heterostructures and grids use the numerical scan, `algebraic=True`
 refuses them; the dry run predicts round 1 exactly (and not where it cannot).
+
+### 10.6 Step 6 — coarse grid + refinement (general lattices)
+
+Lattices without a closed form (heterostructures, oblique lattices, any grid search) are
+scanned on a twist grid. Most grid angles have no match at all, so `SearchParams.refine`
+(default `None`: rigid searches on a grid) scans a coarse subset first and then only the fine
+angles that can match (`fastscan.scan_points_refined`). The rows are exactly those of
+scanning every angle (bounds, not heuristics):
+
+1. **Coarse pass**: every k-th grid angle (and the last), with the tolerance widened by how far
+   the fractional coordinates move within half a coarse gap δ: |Δsol| ≤ κ(G)·|sol|·δ (κ the
+   condition number of the upper cell). A pair (n, m) that matches at any fine angle therefore
+   matches at the nearest coarse angle, with the same rounded m (the widened tolerance is
+   kept below 0.4).
+2. **Bounds per pair**: with e = G⁻¹(R(−φ)·A·n − G·m), a match needs |e| < √2·tol and
+   |e| ≥ |R(−φ)·A·n − G·m| / σ_max(G) ≥ max(| |An| − |Gm| |, 2·√(|An|·|Gm|)·|sin((φ − θ)/2)|),
+   θ the rotation that makes A·n and G·m parallel. So the lengths must agree (most coarse
+   pairs fail this) and φ lies in a computable window around θ.
+3. **Fine pass**: `scan_points` at the grid angles inside those windows — the same rows,
+   order and per-angle cap as at every angle (angles without a match give no rows).
+
+k is chosen per search: the coarse pass costs ∝ 1/k, the pairs it passes on ∝ k², so
+k ≈ (2·(κ·step·|m|)²)^(−1/3), capped by the 0.4 limit; k < 3 scans every angle. Strained
+searches scan every angle: their wide tolerance matches nearly everywhere and the strain
+fits, not the scan, take their time (measured: no gain).
+
+| search (18 processes) | every angle | refined |
+|---|---|---|
+| 5-layer graphene, 0.001° grid, 1 000 atoms | 8.7 s (round 2: 4.8 s) | 5.5 s (2.4 s) |
+| 5-layer graphene, 0.001° grid, 3 000 atoms | 41 s (round 2: 32 s) | 11 s (5.4 s) |
+| shipped stack specs (bto, pto/sto, strained) | < 1 s each | the same |
+
+Indexes identical in every case. Found on the way: on a grid, a stack and its mirror image
+are found at twists that are mirror images only to about the grid step (each search picks its
+own best grid point), so exact class keys split classes there; the deep-search report now
+counts the stacks found when every stack is searched, and groups grid runs into approximate
+classes (2 decimals, labelled). The 3 000-atom grid search finds the same 1 724 stacks as the
+exact search.
+
+**Checks** (`tests/test_refine.py`, 45 tests; 310 in total): refined rows equal the rows of every
+angle for six lattice pairs (hexagonal, square, PTO/STO, oblique, mixed), two grids, three
+tolerances (one strain-like), boxes and shells, capped and not; every angle with a match is
+among the refined angles; no refinement where the widened tolerance would be too large; the
+same records in fixed, budget, smallest and strained searches; the shipped PTO/STO-strained
+and BTO-trilayer specs give the same index.

@@ -546,6 +546,7 @@ on `with-straining` use `python -m MLM` instead of `mlm`.)
 | `twist_cells("hexagonal"/"square", max_cells)` | {exact twist: cells of the shared cell} (closed form) |
 | `build_stack(..., symmetry="flip+mirror")` | one stack per flipped/mirrored class (identical layers) |
 | `SearchParams(algebraic=None/False/True)` | integer-norm search of identical hexagonal/square layers (default: where it applies) |
+| `SearchParams(refine=None/False)` | on a twist grid: coarse pass + only the angles that can match (same results; default on) |
 | `run_stack_spec("spec.yaml")` | run a stack spec |
 | `load_index`, `find`, `get`, `get_many`, `lineage` | jump to structures |
 | `export_recipes(run_dir, ids)` | YAML files of an SQLite run, on demand (`algorithm-updates`) |

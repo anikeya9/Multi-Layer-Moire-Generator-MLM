@@ -62,9 +62,15 @@ PERIOD = 60.0  # graphene: twists repeat every 60°
 GAP_TARGET = 3.35  # Å between graphene sheets (graphite)
 
 
-def equivalence_key(record: MoireStructure) -> str:
-    """Same for stacks related by flipping upside down (reversed order) or a mirror (t -> 60° − t)."""
-    return " ".join(f"{t:.9f}" for t in class_key(stack_interface_twists(record, PERIOD), PERIOD, True))
+def equivalence_key(record: MoireStructure, digits: int = 9) -> str:
+    """Same for stacks related by flipping upside down (reversed order) or a mirror (t -> 60° − t).
+
+    Exact twists: compared to 9 decimals. On a twist grid a stack and its mirror image are
+    found at twists that are mirror images only to about the grid step (each search picks
+    its own best grid point), so there the key uses 2 decimals: approximate classes.
+    """
+    twists = stack_interface_twists(record, PERIOD)
+    return " ".join(f"{t:.{digits}f}" for t in class_key(twists, PERIOD, True, digits))
 
 
 def write_checked(run_dir: Path, structure_id: str, out: Path) -> dict[str, Any]:
@@ -101,7 +107,10 @@ def write_below(run_dir: Path, limit: int) -> None:
           f"max seam error {chosen['seam_max_error'].max():.1e} Å")
 
 
-def report(run_dir: Path, final: Sequence[MoireStructure], density: float, write_top: int) -> None:
+def report(run_dir: Path, final: Sequence[MoireStructure], density: float, write_top: int,
+           every_stack: bool = False, grid: bool = False) -> None:
+    """``every_stack``: the run searched every stack (``--symmetry none``), so the number of
+    stacks is the number found; otherwise each class found stands for its class size."""
     rows = []
     stops: Counter = Counter()
     for record in final:  # one pass: with SQLite, final is read from disk as it is used
@@ -113,7 +122,8 @@ def report(run_dir: Path, final: Sequence[MoireStructure], density: float, write
                      "cell_length": float(np.linalg.norm(record.lattice_vectors, axis=1).max()),
                      "twists": " ".join(f"{t:.3f}" for t in twists),
                      "distinct_twists": len(set(round(t, 2) for t in twists)),
-                     "equivalence_key": equivalence_key(record), "class_size": class_size(twists, PERIOD, True),
+                     "equivalence_key": equivalence_key(record, 2 if grid else 9),
+                     "class_size": class_size(twists, PERIOD, True),
                      "max_layer_residual": record.worst_layer_residual,
                      "cumulative_residual": record.cumulative_residual})
     table = pd.DataFrame(rows)
@@ -131,9 +141,11 @@ def report(run_dir: Path, final: Sequence[MoireStructure], density: float, write
     table.to_csv(run_dir / "summary_5layer.csv", index=False)
 
     classes = table[table["first_of_its_class"]]
-    print(f"\n5-layer stacks: {classes['class_size'].sum()} ({len(classes)} distinct up to flip/mirror), "
+    n_stacks = len(table) if every_stack else int(classes["class_size"].sum())
+    print(f"\n5-layer stacks: {n_stacks} ({len(classes)} distinct up to flip/mirror"
+          f"{', approximate on a twist grid' if grid else ''}), "
           f"{classes['distinct_twists'].eq(4).sum()} distinct classes with four different twists"
-          + ("" if len(table) == len(classes) else f"; {len(table)} found (every stack searched)"))
+          + (" (every stack searched)" if every_stack else " (one stack per class searched)"))
     print(f"atoms: {table['atoms'].min()} .. {table['atoms'].max()}")
     print(f"last search of each stack stopped by: {dict(stops)}")
     if stops.get("n_limit"):
@@ -162,8 +174,9 @@ def main() -> int:
                              "graphene twists, found in closed form; same structures, much faster, ~0 residual)")
     parser.add_argument("--index-format", choices=["csv", "sqlite"], default="sqlite",
                         help="csv for small runs that are kept in git (examples/runs/graphene_5layer)")
-    parser.add_argument("--scan", choices=["auto", "numerical"], default="auto",
-                        help="auto: exact integer-norm search (MLM.exact_scan); numerical: solve at every twist")
+    parser.add_argument("--scan", choices=["auto", "numerical", "plain"], default="auto",
+                        help="auto: exact integer-norm search (MLM.exact_scan), or on a --grid a coarse pass + "
+                             "refinement; numerical: no integer norms; plain: neither (every twist of the grid)")
     parser.add_argument("--symmetry", choices=SYMMETRY_MODES, default="flip+mirror",
                         help="search one stack per flipped/mirrored class (default) or every stack (none)")
     parser.add_argument("--resume", action="store_true")
@@ -188,7 +201,7 @@ def main() -> int:
         from MLM.index import RecordList, find
 
         ids = find(run_dir, n_layers=N_LAYERS, passed_filter=True)["id"]
-        report(run_dir, RecordList(run_dir, list(ids)), density, args.write_top)
+        report(run_dir, RecordList(run_dir, list(ids)), density, args.write_top, args.symmetry == "none", args.grid)
         return 0
 
     max_cells = args.max_atoms / density / abs(np.linalg.det(root.lattice_vectors))  # per layer
@@ -198,7 +211,8 @@ def main() -> int:
     base = SearchParams(degmin=args.degmin, degmax=args.degmax, degstep=args.degstep, goodangles=(60.0,),
                         include_axes=True, dtol=5e-4 if args.grid else 1e-6,
                         n_step=args.n_step, n_limit=args.n_limit, twists=twists,
-                        algebraic=False if args.scan == "numerical" else None)
+                        algebraic=None if args.scan == "auto" else False,
+                        refine=False if args.scan == "plain" else None)
     filters = Filters(max_residual=args.max_residual, max_layer_residual=args.max_residual)
     twist_text = "0.001° grid" if args.grid else f"{len(twists or ())} exact bilayer twists"
     print(f"5-layer graphene, {args.degmin}-{args.degmax}°, {twist_text}, budget {args.max_atoms} atoms, "
@@ -221,7 +235,7 @@ def main() -> int:
     print(result.summary())
     print(f"search time: {(time.time() - started) / 3600:.2f} h", flush=True)
     if result.status == "finished":
-        report(run_dir, result.final, density, args.write_top)
+        report(run_dir, result.final, density, args.write_top, args.symmetry == "none", args.grid)
     return 0
 
 

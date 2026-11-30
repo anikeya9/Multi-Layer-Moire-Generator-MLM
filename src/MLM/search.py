@@ -61,7 +61,7 @@ SCANNERS = ("fast", "match")
 
 #: ``SearchParams`` fields added after the stack-spec format was fixed; left out of
 #: saved specs while unset (``None``), so older runs still resume.
-OPTIONAL_PARAMS = ("n_step", "n_limit", "max_cell_area", "twists", "algebraic")
+OPTIONAL_PARAMS = ("n_step", "n_limit", "max_cell_area", "twists", "algebraic", "refine")
 
 
 @dataclass(frozen=True)
@@ -129,6 +129,10 @@ class SearchParams:
       layer are searched by integer norms (:mod:`MLM.exact_scan`: the same matches, without
       testing every lattice point at every twist). ``None`` (default): wherever that applies,
       else the numerical scan; ``False``: always the numerical scan; ``True``: required.
+    - ``refine`` — on a twist grid, scan a coarse subset of it first and then only the fine
+      angles that can match (:func:`MLM.fastscan.scan_points_refined`: the same rows as
+      scanning every angle, provably). ``None`` (default): rigid searches on a grid (up to
+      ~6x faster; strained searches gain nothing); ``False``: never.
 
     >>> SearchParams(degmin=22.0, degmax=23.0, nmin=-10, nmax=10, goodangles=(90.0,))
     SearchParams(degmin=22.0, degmax=23.0, degstep=0.01, dtol=0.0005, nmin=-10, nmax=10, ...)
@@ -155,6 +159,7 @@ class SearchParams:
     max_cell_area: Optional[float] = None
     twists: Optional[tuple[float, ...]] = None
     algebraic: Optional[bool] = None
+    refine: Optional[bool] = None
 
     def __post_init__(self) -> None:
         # Accept lists from YAML but store an (immutable, hashable) tuple.
@@ -176,6 +181,8 @@ class SearchParams:
             raise ValueError("n_step / twists need scanner='fast' (match.run scans one fixed box on a grid)")
         if self.algebraic is not None and not isinstance(self.algebraic, bool):
             raise ValueError(f"algebraic must be None, True or False, got {self.algebraic!r}")
+        if self.refine not in (None, False):
+            raise ValueError(f"refine must be None (where it pays off) or False, got {self.refine!r}")
         if self.algebraic and self.twists is None:
             raise ValueError("algebraic=True needs exact twists (the integer-norm search finds exact coincidences)")
         if self.degmax <= self.degmin or self.degstep <= 0:
@@ -952,6 +959,11 @@ def _scanner(lower: MoireStructure, upper: MoireStructure, params: SearchParams,
     if exact is not None:
         root, KA, KG = exact
         return lambda points, cap: exact_scan.scan_points_exact(A, G, KA, KG, root, angles, tolerance, points, cap)
+    # A grid: coarse pass + the fine angles that can match. Not for strained searches: their wide tolerance
+    # matches nearly everywhere, and fitting the strain of those matches is what takes their time.
+    if params.twists is None and params.refine is not False and relative == 0:
+        return lambda points, cap: fastscan.scan_points_refined(A, G, angles, params.degstep, tolerance, points, cap,
+                                                                relative)
     return lambda points, cap: fastscan.scan_points(A, G, angles, tolerance, points, cap, relative, inverse=True)
 
 
