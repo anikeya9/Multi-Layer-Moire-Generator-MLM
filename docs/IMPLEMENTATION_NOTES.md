@@ -929,3 +929,49 @@ tolerances (one strain-like), boxes and shells, capped and not; every angle with
 among the refined angles; no refinement where the widened tolerance would be too large; the
 same records in fixed, budget, smallest and strained searches; the shipped PTO/STO-strained
 and BTO-trilayer specs give the same index.
+
+### 10.7 Step 8 — GPU test (CuPy, RTX 3080 Ti Laptop GPU, 16 GB, 80 W)
+
+`dev/benchmark_gpu.py` (needs `pip install cupy-cuda12x`; not a package dependency) measures
+the scan kernel — s = G⁻¹·R(θ)ᵀ·A·n for every twist and lattice point, both components within
+`tol` of integers — on the CPU (NumPy, as `scan_points`) and on the GPU: the same array code
+in CuPy, a fused CUDA kernel (one thread per (θ, n), only matches stored), and the fused
+kernel in float32 as a pre-filter (tolerance widened by its rounding error) with every hit
+checked in float64 (consumer GPUs run float64 at 1/64 of the float32 rate). Every variant
+finds the same matches.
+
+| kernel (tests = twists x points) | 1 CPU process | GPU CuPy arrays | GPU fused fp64 | GPU fp32 + fp64 check |
+|---|---|---|---|---|
+| one exact-twist search, 80k budget (3.7e6) | 24 ms | 11x | 48x | 65x |
+| graphene 0.001° grid, box 20 (9.9e7) | 0.52 s | 10x | 51x | 73x |
+| graphene 0.001° grid, box 60 (8.6e8) | 5.6 s | 14x | 140x | 374x |
+| PTO/STO 0.001° grid, box 60 (1.3e9) | 8.7 s | 14x | 142x | 514x |
+
+(1.5e8 tests/s on one CPU core; up to 2.2e10 fp64 and 7.8e10 fp32-filtered on the GPU.)
+
+End to end the gain is far smaller, because the scan is no longer most of the work:
+
+| | CPU, every angle | CPU, refined (§10.6) | GPU |
+|---|---|---|---|
+| one PTO/STO search, 0.001° grid, \|n\| ≤ 60 | 9.1 s | 1.75 s | 0.97 s |
+| one graphene search, 0.001° grid, \|n\| ≤ 60 | 6.6 s | 1.8 s | 1.2 s |
+| one PTO/STO search, 1 % strain, 0.01° grid | 63 s | 63 s | 64 s |
+| 5-layer graphene, 0.001° grid, 3 000 atoms | — | 16 s (1 process), 7.9 s (18) | 53 s (1 process) |
+
+(The same records / index in every case.) Why:
+
+- In a single large search the GPU scans in milliseconds; what remains is building the rows,
+  filtering, de-duplicating and making records on the CPU (Amdahl): 1.5–1.8x over the refined
+  CPU scan, which already skips the ~95 % of grid angles without a match.
+- Strained searches spend their time fitting the strain of their many near-matches.
+- In the tournament each of thousands of small searches pays the launch and transfer cost and
+  scans every grid angle, where the refined CPU scan tests a few percent of them: 3x slower
+  than one CPU process. With exact twists the searches use the integer-norm path (§10.5),
+  which has no twist loop to put on a GPU at all.
+
+**Decision**: no GPU code in the package. The algorithmic steps (exact twists, integer norms,
+refinement, symmetry) removed more work than the GPU can, without a CUDA dependency; a GPU
+would only pay for very large single grid searches of heterostructures (|n| ≳ 100, fine
+grids), where it gives ~2x over the refined CPU scan. Batching many searches per kernel
+launch would be the way to use it in the tournament, but the per-search CPU work (~0.3 ms:
+filters, records) would then set the limit.
