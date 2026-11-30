@@ -877,7 +877,7 @@ gain grows with the number of twists (2 206 at 80 000 atoms). Round 3 (4-layer b
 layer) now takes about as long as round 2 would need to be halved again: its cost is
 building and storing the 99 702 records, not the scan.
 
-**Checks** (`tests/test_exact_scan.py`, 21 tests; 266 in total): `square_twists` against a grid
+**Checks** (`tests/test_exact_scan.py`, 21 tests; 265 in total): `square_twists` against a grid
 search; root lattices and integer coordinates; the exact rows equal the numerical scan's for
 graphene and BTO (lower: layer, bilayers, 4-layer blocks; upper: layer and bilayers; box and
 shell points; capped and not); `find_candidates` gives the same records and search boxes in
