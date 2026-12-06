@@ -59,8 +59,9 @@ def test_ask_with_a_stub_model(monkeypatch, capsys):
 
     monkeypatch.setattr(assistant, "_chat", fake_chat)
     answer = assistant.ask("How do I continue an interrupted run?", model="stub")
-    assert answer.sources and any("B2. Bigger runs" in s.name for s in answer.sources)
-    assert "B2. Bigger runs" in seen["messages"][1]["content"] and "ONLY" in seen["messages"][0]["content"]
+    assert any("--resume" in s.text for s in answer.sources)  # a section that answers it was retrieved...
+    assert all(s.name in seen["messages"][1]["content"] for s in answer.sources)  # ...and given to the model
+    assert "ONLY" in seen["messages"][0]["content"]
     assert [command for command, _ in answer.invalid_commands] == ["mlm run spec.yaml --restart"]
     assert "Not a valid MLM command" in str(answer)
     assert main(["ask", "--model", "stub", "--show-sources", "How", "do", "I", "resume?"]) == 0
