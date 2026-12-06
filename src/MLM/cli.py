@@ -10,6 +10,7 @@ Commands
 ``export`` YAML recipes of a run        ``python -m MLM export runs/big --max-atoms 1000``
 ``fetch``  a layer from OPTIMADE        ``python -m MLM fetch mc2d --formula MoS2 --out mos2.vasp``
 ``eln``    export to a lab notebook     ``python -m MLM eln runs/g5 --max-atoms 500 --out g5.eln``
+``ask``    ask the help assistant       ``python -m MLM ask "how do I resume a run?"`` (local model, Ollama)
 ``gui``    graphical interface (Voilà)  ``python -m MLM gui``
 
 Every command is a thin wrapper around the Python API (``MLM.spec``, ``MLM.index``,
@@ -69,6 +70,28 @@ def _cmd_export(args: argparse.Namespace) -> int:
     paths = export_recipes(args.run_dir, ids, args.out)
     where = args.out if args.out is not None else Path(args.run_dir) / "yamls"
     print(f"wrote {len(paths)} recipe(s) to {where}")
+    return 0
+
+
+def _cmd_ask(args: argparse.Namespace) -> int:
+    from MLM import assistant
+
+    question = " ".join(args.question)
+    if args.sources_only:
+        for section in assistant.retrieve(question, args.k):
+            print(f"[{section.name}]")
+        return 0
+    try:
+        answer = assistant.ask(question, model=args.model, host=args.host, k=args.k)
+    except RuntimeError as error:
+        print(error)
+        return 1
+    print(answer)
+    if args.show_sources:
+        print("\nSections given to the model:")
+        for section in answer.sources:
+            print(f"  [{section.name}]")
+    print(f"\n({answer.model}, {answer.seconds:.1f} s; answers come from the MLM documentation — check them)")
     return 0
 
 
@@ -175,6 +198,16 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--passed", choices=["yes", "no"])
     export.add_argument("--out", type=Path, default=None, help="directory (default: <run_dir>/yamls)")
     export.set_defaults(handler=_cmd_export)
+
+    ask = commands.add_parser("ask", help="ask the help assistant (a local language model, via Ollama)")
+    ask.add_argument("question", nargs="+")
+    ask.add_argument("--model", default="qwen2.5:3b", help="Ollama model (default qwen2.5:3b)")
+    ask.add_argument("--host", default="http://localhost:11434", help="Ollama server")
+    ask.add_argument("--k", type=int, default=5, help="documentation sections given to the model (default 5)")
+    ask.add_argument("--show-sources", action="store_true", help="also list the sections given to the model")
+    ask.add_argument("--sources-only", action="store_true",
+                     help="only list the documentation sections that match (no model needed)")
+    ask.set_defaults(handler=_cmd_ask)
 
     eln = commands.add_parser("eln", help="export structures to an .eln file for electronic lab notebooks")
     eln.add_argument("run_dir", type=Path)

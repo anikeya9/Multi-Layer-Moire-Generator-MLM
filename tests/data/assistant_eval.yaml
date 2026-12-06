@@ -1,0 +1,154 @@
+# Questions a new user might ask the help assistant (mlm ask), with the documentation sections
+# that answer them (any of `sources`, matched as a substring of the section name) and facts a
+# correct answer contains (`facts`, all of them, case-insensitive). Used to measure retrieval
+# (tests/test_assistant.py, no model needed) and answers (dev/evaluate_assistant.py, with a model).
+- q: How do I install MLM with the graphical interface?
+  sources: [Install, 1. Getting a branch]
+  facts: ['pip install -e']
+- q: How do I open the graphical interface?
+  sources: [Getting started, B1. The graphical interface, mlm gui]
+  facts: [mlm gui]
+- q: How do I run a stack spec from the command line?
+  sources: [A1. Your first run, mlm run, Getting started]
+  facts: [mlm run]
+- q: How can I make a run use several CPU cores?
+  sources: [B2. Bigger runs, mlm run]
+  facts: [--workers]
+- q: My run was interrupted. How do I continue it?
+  sources: [B2. Bigger runs, mlm run]
+  facts: [--resume]
+- q: How do I list the structures of a run with at most 500 atoms?
+  sources: [mlm find, A5. Finding structures, B7. Highlight]
+  facts: [mlm find, --max-atoms]
+- q: How do I sort the found structures by number of atoms?
+  sources: [mlm find, B7. Highlight, Cheat sheet]
+  facts: [--sort]
+- q: How do I write a structure as a LAMMPS data file?
+  sources: [mlm write, B4. Writing structures, A1. Your first run]
+  facts: [mlm write, lammps]
+- q: How do I set the distance between the layers when I write a structure?
+  sources: [mlm write, B4. Writing structures, B7. Highlight]
+  facts: [--gap]
+- q: How do I check a structure for overlapping atoms?
+  sources: [mlm check, B8. Checks, B4. Writing structures]
+  facts: [mlm check]
+- q: What is seam_max_error in the check report?
+  sources: [9.4 Checks on written structures, B8. Checks]
+  facts: [seam]
+- q: How can I see how a structure was built from smaller blocks?
+  sources: [mlm show, A5. Finding structures, lineage]
+  facts: [mlm show]
+- q: How do I limit the number of atoms of the final stack?
+  sources: [C1. Atom budget, 10.1 Step 1]
+  facts: [max_atoms]
+- q: How do I search graphene only at its exact commensurate twist angles?
+  sources: [C1. Atom budget, B7. Highlight, 10.1 Step 1]
+  facts: [hexagonal_twists]
+- q: Is there a formula for the commensurate twists of a square lattice like BaTiO3?
+  sources: [10.5 Step 5, C2. Faster searches]
+  facts: [square_twists]
+- q: How do I strain a layer so that two mismatched lattices match?
+  sources: [A4. Heterostructures with strain, mlm run]
+  facts: [strain]
+- q: How do I give elastic constants so that the strain is shared sensibly?
+  sources: [B3. Heterostructures with elastic constants]
+  facts: [young, poisson]
+- q: Flipped and mirrored stacks are the same structure. Can MLM search only one of each?
+  sources: [C2. Faster searches, 10.4 Step 4]
+  facts: [symmetry, flip+mirror]
+- q: How do I download a MoS2 monolayer from a database?
+  sources: [C3. Layers from OPTIMADE, mlm fetch, 10.8 Step 9.1]
+  facts: [mlm fetch, mc2d]
+- q: Why does mlm fetch find WSe2 although the database writes Se2W?
+  sources: [C3. Layers from OPTIMADE, 10.8 Step 9.1]
+  facts: [Se2W]
+- q: How do I export structures to my electronic lab notebook?
+  sources: [C5. Export to an electronic lab notebook, mlm eln, 10.10 Step 9.3]
+  facts: [mlm eln, .eln]
+- q: Which lab notebooks can import the .eln file?
+  sources: [C5. Export to an electronic lab notebook, 10.10 Step 9.3]
+  facts: [eLabFTW]
+- q: How do I get an MLM structure as a pymatgen Structure?
+  sources: [C4. Structures for ASE, 10.9 Step 9.2]
+  facts: [pymatgen, structure(]
+- q: How do I run an atomate2 workflow on MLM structures?
+  sources: [C4. Structures for ASE, 10.9 Step 9.2]
+  facts: [flow(, atomate2]
+- q: Can I try MLM without installing it?
+  sources: [C6. The GUI without installing, 10.11 Step 9.4, Getting started]
+  facts: [Binder]
+- q: How do I keep a very large run from using too much memory and disk?
+  sources: [B2. Bigger runs, 10.3 Step 3, mlm run]
+  facts: [sqlite]
+- q: My run used the SQLite index and wrote no YAML files. How do I get them?
+  sources: [B2. Bigger runs, mlm export, 10.3 Step 3]
+  facts: [mlm export]
+- q: Which columns does the index table have?
+  sources: [A5. Finding structures, index]
+  facts: [n_atoms]
+- q: How do I see the plan and the number of searches before running anything?
+  sources: [mlm run, A1. Your first run, B2. Bigger runs]
+  facts: [--dry-run]
+- q: How do I use a different twist range for one interface?
+  sources: [A2. The same in Python, A3. Your own stack, Getting started, per round and per interface]
+  facts: [interfaces]
+- q: How do I make the twist grid finer?
+  sources: [A2. The same in Python, B5. More search options, A3. Your own stack]
+  facts: [degstep]
+- q: What does dtol mean?
+  sources: [A2. The same in Python, B5. More search options, C1. Atom budget, SearchParams]
+  facts: [dtol]
+- q: What does include_axes do?
+  sources: [B5. More search options, include_axes]
+  facts: [include_axes]
+- q: A record says stopped_by n_limit. What does that mean?
+  sources: [C1. Atom budget, 10.1 Step 1]
+  facts: [n_limit]
+- q: How many five-layer twisted graphene stacks have fewer than 1000 atoms?
+  sources: [Highlight, B7. Highlight]
+  facts: ['382']
+- q: How long does the 80000-atom five-layer graphene search take?
+  sources: [Highlight, 10.5 Step 5, 10.4 Step 4]
+  facts: [80 000]
+- q: Which layer file formats can MLM read?
+  sources: [B6. Layer files, What's new]
+  facts: [CIF]
+- q: How do I shift one layer laterally, for AB stacking?
+  sources: [B4. Writing structures, What's new]
+  facts: [shift]
+- q: How do I include the thickness change of a strained layer?
+  sources: [B4. Writing structures, What's new]
+  facts: [poisson]
+- q: How do I cite MLM?
+  sources: [Citing MLM]
+  facts: ['2605.05393']
+- q: Under which license is MLM?
+  sources: [License, Citing MLM]
+  facts: [MIT]
+- q: Does MLM use the GPU?
+  sources: [10.7 Step 8]
+  facts: [GPU]
+- q: How do I run the tests?
+  sources: [1. Getting a branch, Repository layout, What's new]
+  facts: [pytest]
+- q: Do I get the same results with more worker processes?
+  sources: [B2. Bigger runs, mlm run]
+  facts: [same]
+- q: In a Python script with workers I get an error about starting processes. What do I do?
+  sources: [B2. Bigger runs, C1. Atom budget]
+  facts: [__name__]
+- q: Which gap gives 3.35 Angstrom between graphene sheets?
+  sources: [B7. Highlight, Highlight]
+  facts: ['-2.5023']
+- q: How do I find heterostructures with a given stacking order of materials?
+  sources: [mlm find, A5. Finding structures]
+  facts: [--material]
+- q: What is the difference between the twist and twists columns of the index?
+  sources: [B7. Highlight, A5. Finding structures, 9.6 Five-layer]
+  facts: [twists]
+- q: How do I build a four-layer stack from Python?
+  sources: [A2. The same in Python, A3. Your own stack, Getting started]
+  facts: [build_stack]
+- q: How do I find every five-layer graphene stack up to 3000 atoms?
+  sources: [B7. Highlight, C1. Atom budget, Highlight]
+  facts: [graphene_5layer_deep_search.py]

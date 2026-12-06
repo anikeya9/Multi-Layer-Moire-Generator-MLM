@@ -377,7 +377,14 @@ mlm check runs/tutorial_bto3 <id>
 
 ### B5. More search options
 
+The twist grid and the tolerance: `degmin` / `degmax` are the twist window (deg), `degstep` the
+grid step (a finer grid: a smaller `degstep`, e.g. 0.001; slower, finds cells that need a more
+precise twist), `dtol` how close (in lattice coordinates) two lattice points must be to count as
+a match, `nmin` / `nmax` the range of lattice points tried (or `n_step` / `n_limit` with an atom
+budget, §C1).
+
 ```python
+SearchParams(degmin=0.5, degmax=59.5, degstep=0.001, dtol=5e-4)  # a finer grid over the whole window
 SearchParams(..., include_axes=True)                         # also try n = (k, 0), (0, k)
 SearchParams(..., max_matches_per_angle=None)                # keep every match per angle
 SearchParams(..., merge_equivalent_twists="rotation+mirror") # one cell per symmetry-equivalent twist
@@ -540,13 +547,6 @@ maker = RelaxMaker(input_set_generator=RelaxSetGenerator(user_incar_settings={"I
 workflow = flow("runs/g5", ids, maker, vacuum=20.0)    # then jobflow.run_locally or jobflow-remote/FireWorks
 ```
 
-### C6. The GUI without installing: Binder
-
-The badge in the README opens the GUI on [mybinder.org](https://mybinder.org/v2/gh/anikeya9/Multi-Layer-Moire-Generator-MLM/master?urlpath=voila%2Frender%2Fnotebooks%2Fmlm_gui.ipynb): a free, temporary server
-(about 2 GB of memory, one CPU, gone when the tab is closed) — enough to try MLM and to browse
-the shipped examples. `binder/` holds its setup (Python 3.12, `pip install -e ".[gui,checks]"`).
-For another branch, replace `master` in the link by the branch name.
-
 ### C5. Export to an electronic lab notebook (.eln)
 
 ```bash
@@ -560,6 +560,26 @@ Kadi4Mat, RSpace, SampleDB, PASTA and other ELNs. Each structure becomes one ent
 file (and LAMMPS file), its MLM recipe, the check report and its key numbers (layers, atoms,
 interface twists, cell, residuals) as searchable properties; a `run` entry holds the job,
 `run_info.yaml` and the index rows. Structures that fail a check are not exported.
+
+### C6. The GUI without installing: Binder
+
+The badge in the README opens the GUI on [mybinder.org](https://mybinder.org/v2/gh/anikeya9/Multi-Layer-Moire-Generator-MLM/master?urlpath=voila%2Frender%2Fnotebooks%2Fmlm_gui.ipynb): a free, temporary server
+(about 2 GB of memory, one CPU, gone when the tab is closed) — enough to try MLM and to browse
+the shipped examples. `binder/` holds its setup (Python 3.12, `pip install -e ".[gui,checks]"`).
+For another branch, replace `master` in the link by the branch name.
+
+### C7. Ask the help assistant
+
+```bash
+ollama serve &                 # once: https://ollama.com (runs models on your own computer)
+ollama pull qwen2.5:3b         # once: a small model (~2 GB)
+mlm ask "How do I export structures for LAMMPS with a 3.35 Å gap?"
+mlm ask --sources-only "resume an interrupted run"     # just the matching documentation sections
+```
+
+The assistant answers from MLM's documentation only and names the sections it used; any `mlm`
+command in an answer is checked, and flagged if it is not valid. Small models make mistakes:
+check the cited sections when in doubt.
 
 ---
 
@@ -601,6 +621,7 @@ mlm run SPEC.yaml [--dry-run] [--workers N] [--resume] [--index-format sqlite [-
 mlm export RUN_DIR [ID ...] [--n-layers N] [--max-atoms N] [--passed yes] [--out DIR]
 mlm fetch mc2d|2dmatpedia|URL --formula MoS2 [--list] [--pick N] [--out FILE] [--vacuum V]
 mlm eln RUN_DIR [ID ...] --out FILE.eln [--n-layers N] [--max-atoms N] [--gap G] [--lammps] [--author A] [--orcid O]
+mlm ask "QUESTION" [--model qwen2.5:3b] [--show-sources] [--sources-only]
 mlm find RUN_DIR [--n-layers N] [--passed yes] [--max-strain P] [--max-cell-area A] [--max-atoms N]
          [--angle 90] [--sort n_atoms|cell_area|max_layer_residual|... [--descending]]
 mlm show RUN_DIR ID
@@ -629,6 +650,7 @@ on `with-straining` use `python -m MLM` instead of `mlm`.)
 | `optimade.search(provider, formula=)`, `optimade.write_layer(entry, path)` | layers from MC2D, 2DMatpedia, ... |
 | `interop.structure(run, id, fmt="ase"/"pymatgen")`, `interop.flow(run, ids, maker)` | structures for ASE, pymatgen, atomate2 |
 | `eln.export_eln(run, ids, "out.eln", author=, orcid=)` | export to electronic lab notebooks |
+| `assistant.ask(question)`, `assistant.retrieve(question)` | the help assistant (local model, Ollama) |
 | `write_structure(run_dir, id, fmt=, shifts=, poisson_ratios=)`, `check_structure(...)` | build and check atoms |
 
 More detail: `docs/IMPLEMENTATION_NOTES.md` (API and measured numbers) and `docs/DESIGN.md`

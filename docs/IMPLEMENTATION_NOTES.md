@@ -1064,5 +1064,38 @@ build the repository and serve the GUI notebook as a Voilà app; the README badg
 link). Binder servers are free and temporary (~2 GB, one CPU, deleted when closed): for trying
 MLM and browsing the examples, not for large runs. Checked locally the way Binder runs it: the
 committed tree, a fresh Python 3.12 environment, the two install steps, a Jupyter server with
-the same URL — the page renders (HTTP 200, all five tabs, no traceback). No Dockerfile: there is
-no Docker on this machine to test one, and Binder covers "no installation".
+the same URL — the page renders (HTTP 200, all five tabs, no traceback); and on mybinder.org
+itself (branch `algorithm-updates`): built and launched, the GUI page served in 3.9 s with all
+five tabs. No Dockerfile: there is no Docker on this machine to test one, and Binder covers
+"no installation".
+
+### 10.12 Step 9.5 — a local help assistant (`mlm ask`)
+
+`MLM.assistant` answers questions about MLM from MLM's own documentation with a small language
+model running on the user's computer (Ollama), so nothing leaves it:
+
+1. **Sections**: README, tutorial, design notes, implementation notes (split at headings; long
+   ones at paragraphs, ≤ ~350 words) and the `--help` of `mlm` and each command (134 sections).
+2. **Retrieval**: BM25 (pure Python, no dependency) with a light stemmer, titles counted twice,
+   and the user-facing sources weighted above the implementation notes (questions are mostly
+   "how do I ..."); the best 5 sections go to the model.
+3. **Answer**: the model is told to answer only from those sections, copy commands exactly,
+   cite the sections, and say when the documentation does not have the answer.
+4. **Command check**: every `mlm ...` / `python -m MLM ...` command in the answer is parsed by
+   MLM's own argument parser; invalid ones are flagged under the answer.
+
+`mlm ask "question"` (`--model`, `--show-sources`, `--sources-only` without a model). The
+evaluation set `tests/data/assistant_eval.yaml` has 50 questions a new user might ask, each
+with the sections that answer it and the facts a correct answer contains. Retrieval (no model):
+the right section is among the best 3 for 43, the best 5 for 47 and the best 8 for 49 of the 50
+(first 38/50 at 5; weighting the sources by audience and stemming brought it to 47). Writing the
+set exposed one gap in the tutorial — what `degstep`, `dtol` and the twist window mean was only
+in code examples — now explained in B5. `dev/evaluate_assistant.py` runs the 50 questions
+through a model (`--cpu` forces the CPU) and reports facts found, citations, invalid commands
+and time per answer.
+
+**Checks** (`tests/test_assistant.py`, no model needed): sections cover the documents and the
+command help; every evaluation answer is in the documentation; retrieval finds the right
+section (≥ 40/50 at 3, ≥ 45/50 at 5); commands checked against the real parser (valid, usage
+style, unknown option, unknown command); `ask` and `mlm ask` with a stub model (the sections
+reach the prompt, an invented option is flagged); a clear message when no server is running.
