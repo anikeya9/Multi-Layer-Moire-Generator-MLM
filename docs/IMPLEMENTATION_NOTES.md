@@ -975,3 +975,36 @@ would only pay for very large single grid searches of heterostructures (|n| ≳ 
 grids), where it gives ~2x over the refined CPU scan. Batching many searches per kernel
 launch would be the way to use it in the tournament, but the per-search CPU work (~0.3 ms:
 filters, records) would then set the limit.
+
+### 10.8 Step 9.1 — layers from OPTIMADE databases
+
+`MLM.optimade` downloads monolayers from OPTIMADE databases (standard library only; no new
+dependency): `mc2d` (Materials Cloud two-dimensional crystals) and `2dmatpedia` by name, any
+other OPTIMADE base URL as is. `search(provider, formula=, filter=)` lists entries,
+`write_layer(entry, path)` writes an MLM-ready POSCAR; on the command line `mlm fetch`.
+
+- **Layer check**: exactly one non-periodic direction (`dimension_types`); bulk crystals are
+  refused (exfoliating a layer from a bulk crystal is a different problem).
+- **Orientation**: the non-periodic axis becomes c (cyclic permutation, right-handed), a along
+  x, b in the xy plane, c replaced by the normal (databases may store a slanted c), and the
+  layer cut at its largest empty gap along c (2DMatpedia stores some layers across the cell
+  boundary) and centred; `vacuum=` sets the total vacuum.
+- **Exact lattice**: databases give cells to ~8 digits, so a hexagonal layer is hexagonal to
+  ~1e-8 and the exact searches (§10.5) would not apply; a lattice that is hexagonal or square
+  to 1e-6 is made exactly so, keeping fractional coordinates (graphene from 2DMatpedia: atoms
+  move ≤ 3.3e-7 Å), and the file's first line says so, after the source (database, id, URL).
+- `optimade_formula` writes formulas the OPTIMADE way (alphabetical, reduced: WSe2 → Se2W),
+  so `--formula WSe2` finds what `chemical_formula_reduced="WSe2"` would not.
+
+Tested live: MoS2, WSe2, BN, graphene from MC2D and 2DMatpedia; a fetched MoS2 layer goes
+through the whole pipeline (exact search = numerical search; the 21.79° bilayer Mo14S28
+passes all checks, seam error 0, P3). Found on the way: a NumPy float as `max_cell_area`
+(e.g. from `np.linalg.det`) made writing the run's YAML fail; `SearchParams` now stores
+NumPy numbers as Python numbers.
+
+**Checks** (`tests/test_optimade.py`, offline: three saved entries in
+`tests/data/optimade_entries.json`): database layers become MLM layers (axes, centring,
+nearest-neighbour distances unchanged, exact hexagonal lattice); bulk crystals and disorder
+refused; a cell with the non-periodic axis first, rotated, with a slanted c and a layer split
+across the boundary; the query URL; `mlm fetch`. `MLM_NETWORK_TESTS=1` also queries the live
+databases.

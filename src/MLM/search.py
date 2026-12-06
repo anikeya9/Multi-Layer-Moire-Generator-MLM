@@ -162,6 +162,17 @@ class SearchParams:
     refine: Optional[bool] = None
 
     def __post_init__(self) -> None:
+        # NumPy numbers (e.g. an area computed with np.linalg.det) as plain Python ones: they are
+        # written to stack_spec.yaml / progress.yaml, and yaml.safe_dump cannot write NumPy scalars.
+        for name in ("degmin", "degmax", "degstep", "dtol", "angle_cluster_tol", "strain_residual_tol",
+                     "max_cell_area"):
+            value = getattr(self, name)
+            if isinstance(value, (np.floating, np.integer)):
+                object.__setattr__(self, name, float(value))
+        for name in ("nmin", "nmax", "n_step", "n_limit", "max_matches_per_angle"):
+            value = getattr(self, name)
+            if isinstance(value, np.integer):
+                object.__setattr__(self, name, int(value))
         # Accept lists from YAML but store an (immutable, hashable) tuple.
         object.__setattr__(self, "goodangles", tuple(float(a) for a in self.goodangles))
         if self.twists is not None:

@@ -487,6 +487,38 @@ if __name__ == "__main__":   # needed in a script when workers > 1
 - Each record says how far its search went: `mlm show RUN ID` → `search_box: {nmin, nmax,
   stopped_by}`. `stopped_by: n_limit` means the range hit `n_limit` before it was complete.
 
+### C2. Faster searches of identical layers
+
+- `build_stack(..., symmetry="flip+mirror")` keeps one stack of each set of stacks that are
+  the same structure turned upside down or mirrored (~4x less work for five layers; the report
+  of `dev/graphene_5layer_deep_search.py` still counts all of them).
+- Identical hexagonal or square layers at exact twists (`hexagonal_twists`, `square_twists`)
+  are searched by integer norms automatically (`SearchParams(algebraic=False)` turns it off).
+- On a twist grid, rigid searches scan a coarse subset first and then only the angles that can
+  match (`refine=False` turns it off). Results are the same either way.
+- `build_stack(..., dry_run=True)` gives the exact number of round-1 bilayers for such layers.
+
+### C3. Layers from OPTIMADE databases
+
+Download a monolayer from Materials Cloud MC2D or 2DMatpedia (or any OPTIMADE database) as a
+POSCAR that MLM can use directly — a, b in the xy plane, c along z, the layer centred:
+
+```bash
+mlm fetch mc2d --formula MoS2 --list                     # what is there
+mlm fetch mc2d --formula WSe2 --out layers/wse2.vasp     # write entry [0]; --pick N for another
+mlm fetch 2dmatpedia --id 2dm-3993 --out layers/graphene.vasp --vacuum 20
+```
+
+```python
+from MLM.optimade import search, write_layer
+entries = search("mc2d", formula="MoS2")            # any element order: WSe2 = Se2W
+write_layer(entries[0], "layers/mos2.vasp")
+```
+
+The first line of the file records the database, entry id and URL. Bulk (3D) entries are
+refused. A lattice that is hexagonal or square to within 1e-6 is made exactly so (atoms move
+by ~1e-7 Å), so that the exact searches above apply.
+
 ---
 
 ## 2. Moving between branches
@@ -525,6 +557,7 @@ After switching branch, reinstall (`pip install -e .` or `pip install -e ".[all]
 ```bash
 mlm run SPEC.yaml [--dry-run] [--workers N] [--resume] [--index-format sqlite [--yaml-files]]
 mlm export RUN_DIR [ID ...] [--n-layers N] [--max-atoms N] [--passed yes] [--out DIR]
+mlm fetch mc2d|2dmatpedia|URL --formula MoS2 [--list] [--pick N] [--out FILE] [--vacuum V]
 mlm find RUN_DIR [--n-layers N] [--passed yes] [--max-strain P] [--max-cell-area A] [--max-atoms N]
          [--angle 90] [--sort n_atoms|cell_area|max_layer_residual|... [--descending]]
 mlm show RUN_DIR ID
@@ -550,6 +583,7 @@ on `with-straining` use `python -m MLM` instead of `mlm`.)
 | `run_stack_spec("spec.yaml")` | run a stack spec |
 | `load_index`, `find`, `get`, `get_many`, `lineage` | jump to structures |
 | `export_recipes(run_dir, ids)` | YAML files of an SQLite run, on demand (`algorithm-updates`) |
+| `optimade.search(provider, formula=)`, `optimade.write_layer(entry, path)` | layers from MC2D, 2DMatpedia, ... |
 | `write_structure(run_dir, id, fmt=, shifts=, poisson_ratios=)`, `check_structure(...)` | build and check atoms |
 
 More detail: `docs/IMPLEMENTATION_NOTES.md` (API and measured numbers) and `docs/DESIGN.md`

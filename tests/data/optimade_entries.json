@@ -1,0 +1,222 @@
+{
+ "mc2d_MoS2": {
+  "provider": "mc2d",
+  "id": "beef06e3-fdac-47df-a4ed-2aa97da5dcce",
+  "url": "https://optimade.materialscloud.org/main/mc2d/v1/structures/beef06e3-fdac-47df-a4ed-2aa97da5dcce",
+  "attributes": {
+   "chemical_formula_reduced": "MoS2",
+   "lattice_vectors": [
+    [
+     3.1867374979,
+     0.0,
+     0.0
+    ],
+    [
+     -1.5933687489,
+     2.7597956285,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     23.1892369035
+    ]
+   ],
+   "cartesian_site_positions": [
+    [
+     0.0,
+     1.8398637524,
+     11.5946151394
+    ],
+    [
+     0.0,
+     0.0,
+     13.1833034026
+    ],
+    [
+     1.5933687489,
+     0.9199318762,
+     10.0059368132
+    ]
+   ],
+   "species_at_sites": [
+    "Mo",
+    "S",
+    "S"
+   ],
+   "species": [
+    {
+     "name": "S",
+     "chemical_symbols": [
+      "S"
+     ],
+     "concentration": [
+      1.0
+     ],
+     "mass": null,
+     "original_name": null,
+     "attached": null,
+     "nattached": null
+    },
+    {
+     "name": "Mo",
+     "chemical_symbols": [
+      "Mo"
+     ],
+     "concentration": [
+      1.0
+     ],
+     "mass": null,
+     "original_name": null,
+     "attached": null,
+     "nattached": null
+    }
+   ],
+   "dimension_types": [
+    1,
+    1,
+    0
+   ],
+   "nsites": 3
+  }
+ },
+ "2dmatpedia_graphene": {
+  "provider": "2dmatpedia",
+  "id": "2dm-3993",
+  "url": "http://optimade.2dmatpedia.org/v1/structures/2dm-3993",
+  "attributes": {
+   "chemical_formula_reduced": "C",
+   "lattice_vectors": [
+    [
+     2.46495455,
+     0.0,
+     0.0
+    ],
+    [
+     -1.23247777,
+     2.13471357,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     19.99672917
+    ]
+   ],
+   "cartesian_site_positions": [
+    [
+     -1.5624774400516336e-06,
+     1.4231430915711902,
+     9.998364585
+    ],
+    [
+     1.23247834247744,
+     0.71157047842881,
+     9.998364585
+    ]
+   ],
+   "species_at_sites": [
+    "C",
+    "C"
+   ],
+   "species": [
+    {
+     "name": "C",
+     "chemical_symbols": [
+      "C"
+     ],
+     "concentration": [
+      1.0
+     ]
+    }
+   ],
+   "dimension_types": [
+    1,
+    1,
+    0
+   ],
+   "nsites": 2
+  }
+ },
+ "mc3d_MoS2_bulk": {
+  "provider": "https://optimade.materialscloud.org/main/mc3d-pbesol-v2",
+  "id": "2ec273fb-22de-4349-b547-9af0acb8d6fb",
+  "url": "https://optimade.materialscloud.org/main/mc3d-pbesol-v2/v1/structures/2ec273fb-22de-4349-b547-9af0acb8d6fb",
+  "attributes": {
+   "chemical_formula_reduced": "MoS2",
+   "lattice_vectors": [
+    [
+     1.5601050863809,
+     0.90072709159705,
+     6.0818978341933
+    ],
+    [
+     -1.5601050863809,
+     0.90072709159705,
+     6.0818978341933
+    ],
+    [
+     -2.6000383771849e-17,
+     -1.8014541831941,
+     6.0818978341933
+    ]
+   ],
+   "cartesian_site_positions": [
+    [
+     3.2788472098115e-32,
+     8.7390614227292e-32,
+     8.867489597577e-33
+    ],
+    [
+     1.5601050863809,
+     0.90072709159705,
+     1.6011045401003
+    ],
+    [
+     1.026211264204e-15,
+     -1.0585141379016e-15,
+     4.4807932939942
+    ]
+   ],
+   "species_at_sites": [
+    "Mo",
+    "S",
+    "S"
+   ],
+   "species": [
+    {
+     "name": "S",
+     "chemical_symbols": [
+      "S"
+     ],
+     "concentration": [
+      1.0
+     ],
+     "mass": null,
+     "original_name": null,
+     "attached": null,
+     "nattached": null
+    },
+    {
+     "name": "Mo",
+     "chemical_symbols": [
+      "Mo"
+     ],
+     "concentration": [
+      1.0
+     ],
+     "mass": null,
+     "original_name": null,
+     "attached": null,
+     "nattached": null
+    }
+   ],
+   "dimension_types": [
+    1,
+    1,
+    1
+   ],
+   "nsites": 3
+  }
+ }
+}

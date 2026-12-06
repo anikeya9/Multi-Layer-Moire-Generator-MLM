@@ -8,6 +8,7 @@ Commands
 ``write``  rebuild atoms, write a file   ``python -m MLM write runs/bto_trilayer_demo <id> --fmt lammps``
 ``check``  sanity checks of a structure ``python -m MLM check runs/bto_trilayer_demo <id>``
 ``export`` YAML recipes of a run        ``python -m MLM export runs/big --max-atoms 1000``
+``fetch``  a layer from OPTIMADE        ``python -m MLM fetch mc2d --formula MoS2 --out mos2.vasp``
 ``gui``    graphical interface (Voilà)  ``python -m MLM gui``
 
 Every command is a thin wrapper around the Python API (``MLM.spec``, ``MLM.index``,
@@ -67,6 +68,30 @@ def _cmd_export(args: argparse.Namespace) -> int:
     paths = export_recipes(args.run_dir, ids, args.out)
     where = args.out if args.out is not None else Path(args.run_dir) / "yamls"
     print(f"wrote {len(paths)} recipe(s) to {where}")
+    return 0
+
+
+def _cmd_fetch(args: argparse.Namespace) -> int:
+    from MLM import optimade
+
+    if args.id:
+        entries = [optimade.get_entry(args.provider, args.id)]
+    else:
+        entries = optimade.search(args.provider, formula=args.formula, filter=args.filter, limit=args.limit)
+    if not entries:
+        print("no structures found")
+        return 1
+    print(optimade.describe(entries))
+    if args.list:
+        return 0
+    if args.out is None:
+        print("\ngive --out FILE to write one (--pick N chooses which; default 0)")
+        return 0
+    if not 0 <= args.pick < len(entries):
+        print(f"--pick must be between 0 and {len(entries) - 1}")
+        return 1
+    path = optimade.write_layer(entries[args.pick], args.out, args.vacuum)
+    print(f"\nwrote [{args.pick}] to {path}")
     return 0
 
 
@@ -132,6 +157,18 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--passed", choices=["yes", "no"])
     export.add_argument("--out", type=Path, default=None, help="directory (default: <run_dir>/yamls)")
     export.set_defaults(handler=_cmd_export)
+
+    fetch = commands.add_parser("fetch", help="download a layer from an OPTIMADE database (mc2d, 2dmatpedia, ...)")
+    fetch.add_argument("provider", help="mc2d, 2dmatpedia, or an OPTIMADE base URL")
+    fetch.add_argument("--formula", help="reduced formula, e.g. MoS2, BN, C")
+    fetch.add_argument("--filter", help="an OPTIMADE filter, e.g. 'elements HAS ALL \"Mo\",\"S\"'")
+    fetch.add_argument("--id", help="one entry by its id (instead of a search)")
+    fetch.add_argument("--limit", type=int, default=20, help="most entries listed (default 20)")
+    fetch.add_argument("--list", action="store_true", help="only list what matches")
+    fetch.add_argument("--pick", type=int, default=0, help="which listed entry to write (default 0)")
+    fetch.add_argument("--out", type=Path, default=None, help="POSCAR to write")
+    fetch.add_argument("--vacuum", type=float, default=None, help="total vacuum along c in Å (default: as stored)")
+    fetch.set_defaults(handler=_cmd_fetch)
 
     query = commands.add_parser("find", help="filter a run's index.csv")
     query.add_argument("run_dir", type=Path)
