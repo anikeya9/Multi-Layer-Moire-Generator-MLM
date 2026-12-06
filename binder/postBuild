@@ -1,0 +1,5 @@
+#!/bin/bash
+# mybinder.org runs this from the repository root after installing binder/requirements.txt:
+# install MLM with the GUI (ipywidgets, py3Dmol, Voila) and the structure checks (spglib).
+set -euo pipefail
+pip install --no-cache-dir -e ".[gui,checks]"

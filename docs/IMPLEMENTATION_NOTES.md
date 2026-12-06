@@ -1055,3 +1055,14 @@ sizes and checksums of every file, Dataset names and authors, PropertyValue ids 
 nothing undescribed); the entries hold the structures (recipe → same id, atom counts, twists,
 check report, LAMMPS file, run files); refusals (suffix, failed checks, nothing to export);
 `mlm eln` with filters.
+
+### 10.11 Step 9.4 — the GUI hosted on Binder
+
+`binder/` (runtime Python 3.12, `postBuild`: `pip install -e ".[gui,checks]"`) lets mybinder.org
+build the repository and serve the GUI notebook as a Voilà app; the README badge opens
+`voila/render/notebooks/mlm_gui.ipynb` on `master` (another branch: replace `master` in the
+link). Binder servers are free and temporary (~2 GB, one CPU, deleted when closed): for trying
+MLM and browsing the examples, not for large runs. Checked locally the way Binder runs it: the
+committed tree, a fresh Python 3.12 environment, the two install steps, a Jupyter server with
+the same URL — the page renders (HTTP 200, all five tabs, no traceback). No Dockerfile: there is
+no Docker on this machine to test one, and Binder covers "no installation".

@@ -1,0 +1,2 @@
+# mybinder.org: the environment of the hosted GUI (see binder/postBuild, which installs MLM itself).
+pip>=24

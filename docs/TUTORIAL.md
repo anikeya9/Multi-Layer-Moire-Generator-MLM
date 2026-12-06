@@ -540,6 +540,13 @@ maker = RelaxMaker(input_set_generator=RelaxSetGenerator(user_incar_settings={"I
 workflow = flow("runs/g5", ids, maker, vacuum=20.0)    # then jobflow.run_locally or jobflow-remote/FireWorks
 ```
 
+### C6. The GUI without installing: Binder
+
+The badge in the README opens the GUI on [mybinder.org](https://mybinder.org/v2/gh/anikeya9/Multi-Layer-Moire-Generator-MLM/master?urlpath=voila%2Frender%2Fnotebooks%2Fmlm_gui.ipynb): a free, temporary server
+(about 2 GB of memory, one CPU, gone when the tab is closed) — enough to try MLM and to browse
+the shipped examples. `binder/` holds its setup (Python 3.12, `pip install -e ".[gui,checks]"`).
+For another branch, replace `master` in the link by the branch name.
+
 ### C5. Export to an electronic lab notebook (.eln)
 
 ```bash

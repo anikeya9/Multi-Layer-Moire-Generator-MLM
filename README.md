@@ -1,6 +1,6 @@
 # MLM — Multi-Layer Moiré
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24570302.svg)](https://doi.org/10.5281/zenodo.24570302) [![arXiv](https://img.shields.io/badge/arXiv-2605.05393-b31b1b.svg)](https://arxiv.org/abs/2605.05393) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24570302.svg)](https://doi.org/10.5281/zenodo.24570302) [![arXiv](https://img.shields.io/badge/arXiv-2605.05393-b31b1b.svg)](https://arxiv.org/abs/2605.05393) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) [![Launch the GUI on Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/anikeya9/Multi-Layer-Moire-Generator-MLM/master?urlpath=voila%2Frender%2Fnotebooks%2Fmlm_gui.ipynb)
 
 **A Python package for building commensurate supercells of twisted multilayer 2D materials.**
 
@@ -89,6 +89,8 @@ Tested on Python 3.10, 3.12 and 3.13 (CI). Core dependencies: NumPy, pandas, Pol
 ```bash
 mlm gui                # opens in the browser; Ctrl+C stops it (or: python -m MLM gui)
 ```
+
+Or try it without installing anything: **[launch the GUI on Binder](https://mybinder.org/v2/gh/anikeya9/Multi-Layer-Moire-Generator-MLM/master?urlpath=voila%2Frender%2Fnotebooks%2Fmlm_gui.ipynb)** (a free, temporary server: it starts in a minute or two, has ~2 GB of memory, and forgets your runs when you close it — use it to try MLM, and a local install for real work).
 
 In Jupyter, open `notebooks/mlm_gui.ipynb` instead. Work through the tabs from left to right:
 
