@@ -540,6 +540,20 @@ maker = RelaxMaker(input_set_generator=RelaxSetGenerator(user_incar_settings={"I
 workflow = flow("runs/g5", ids, maker, vacuum=20.0)    # then jobflow.run_locally or jobflow-remote/FireWorks
 ```
 
+### C5. Export to an electronic lab notebook (.eln)
+
+```bash
+mlm eln runs/g5 --n-layers 5 --max-atoms 500 --gap 3.0 --out g5.eln \
+        --author "Your Name" --orcid 0000-0002-1825-0097 --license https://creativecommons.org/licenses/by/4.0/
+mlm eln runs/g5 ID1 ID2 --out two.eln --lammps
+```
+
+The `.eln` file (ELN Consortium format 1.2, RO-Crate 1.2) imports into eLabFTW, Chemotion,
+Kadi4Mat, RSpace, SampleDB, PASTA and other ELNs. Each structure becomes one entry with its VASP
+file (and LAMMPS file), its MLM recipe, the check report and its key numbers (layers, atoms,
+interface twists, cell, residuals) as searchable properties; a `run` entry holds the job,
+`run_info.yaml` and the index rows. Structures that fail a check are not exported.
+
 ---
 
 ## 2. Moving between branches
@@ -579,6 +593,7 @@ After switching branch, reinstall (`pip install -e .` or `pip install -e ".[all]
 mlm run SPEC.yaml [--dry-run] [--workers N] [--resume] [--index-format sqlite [--yaml-files]]
 mlm export RUN_DIR [ID ...] [--n-layers N] [--max-atoms N] [--passed yes] [--out DIR]
 mlm fetch mc2d|2dmatpedia|URL --formula MoS2 [--list] [--pick N] [--out FILE] [--vacuum V]
+mlm eln RUN_DIR [ID ...] --out FILE.eln [--n-layers N] [--max-atoms N] [--gap G] [--lammps] [--author A] [--orcid O]
 mlm find RUN_DIR [--n-layers N] [--passed yes] [--max-strain P] [--max-cell-area A] [--max-atoms N]
          [--angle 90] [--sort n_atoms|cell_area|max_layer_residual|... [--descending]]
 mlm show RUN_DIR ID
@@ -606,6 +621,7 @@ on `with-straining` use `python -m MLM` instead of `mlm`.)
 | `export_recipes(run_dir, ids)` | YAML files of an SQLite run, on demand (`algorithm-updates`) |
 | `optimade.search(provider, formula=)`, `optimade.write_layer(entry, path)` | layers from MC2D, 2DMatpedia, ... |
 | `interop.structure(run, id, fmt="ase"/"pymatgen")`, `interop.flow(run, ids, maker)` | structures for ASE, pymatgen, atomate2 |
+| `eln.export_eln(run, ids, "out.eln", author=, orcid=)` | export to electronic lab notebooks |
 | `write_structure(run_dir, id, fmt=, shifts=, poisson_ratios=)`, `check_structure(...)` | build and check atoms |
 
 More detail: `docs/IMPLEMENTATION_NOTES.md` (API and measured numbers) and `docs/DESIGN.md`

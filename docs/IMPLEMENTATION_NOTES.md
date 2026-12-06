@@ -1027,3 +1027,31 @@ atoms equal the built atoms (positions, cell, 14 atoms in each of the 5 layers, 
 failed checks refused; the pymatgen structure equals them too; a flow of two structures with a
 stand-in Maker runs (`jobflow.run_locally`) and gives one result per structure (70 and 130
 atoms), its metadata the MLM ids.
+
+### 10.10 Step 9.3 — export to electronic lab notebooks (.eln)
+
+`MLM.eln.export_eln(run_dir, ids, out)` / `mlm eln` write the ELN Consortium's `.eln` format
+(version 1.2+20260923, a zipped RO-Crate 1.2), which eLabFTW, Chemotion, Kadi4Mat, RSpace,
+SampleDB, PASTA, OpenSemanticLab and others import — one export for whichever ELN a lab uses.
+
+- One folder named like the archive, `ro-crate-metadata.json` in it; the root Dataset conforms
+  to RO-Crate 1.2 and the ELN spec (both described as Profile entities), lists every entity to
+  import in `hasPart`; `sdPublisher` → the MLM Organization; optional author (ORCID as `@id`,
+  affiliation) and licence.
+- One Dataset per structure: VASP (and LAMMPS) file built and checked as by `mlm write` (a failed
+  check stops the export), the recipe (YAML), the check report, and `variableMeasured`
+  properties (layers, materials, atoms, cell area and lengths, angle, gap, vacuum, one
+  `twists.k` per interface, residuals, strain) — searchable in the ELN. Files carry
+  `contentSize` and `sha256`. A `run` Dataset holds `stack_spec.yaml`, `run_info.yaml` and the
+  index rows of the exported structures.
+- Validated with `rocrate-validator` (profile ro-crate-1.2): no REQUIRED issue (the remaining
+  RECOMMENDED ones ask for contact points and ROR ids of organisations), the consortium's JSON
+  schema, and the `rocrate` package parses it. (The consortium's own check scripts were not
+  run here; `python tests/run_checks.py file.eln` in their repository does.)
+
+**Checks** (`tests/test_eln.py`): the format rules one by one (single folder, descriptor,
+conformsTo and Profile entities, every hasPart entity in the graph and listed by the root,
+sizes and checksums of every file, Dataset names and authors, PropertyValue ids and values,
+nothing undescribed); the entries hold the structures (recipe → same id, atom counts, twists,
+check report, LAMMPS file, run files); refusals (suffix, failed checks, nothing to export);
+`mlm eln` with filters.

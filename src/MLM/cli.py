@@ -9,6 +9,7 @@ Commands
 ``check``  sanity checks of a structure ``python -m MLM check runs/bto_trilayer_demo <id>``
 ``export`` YAML recipes of a run        ``python -m MLM export runs/big --max-atoms 1000``
 ``fetch``  a layer from OPTIMADE        ``python -m MLM fetch mc2d --formula MoS2 --out mos2.vasp``
+``eln``    export to a lab notebook     ``python -m MLM eln runs/g5 --max-atoms 500 --out g5.eln``
 ``gui``    graphical interface (Voilà)  ``python -m MLM gui``
 
 Every command is a thin wrapper around the Python API (``MLM.spec``, ``MLM.index``,
@@ -68,6 +69,23 @@ def _cmd_export(args: argparse.Namespace) -> int:
     paths = export_recipes(args.run_dir, ids, args.out)
     where = args.out if args.out is not None else Path(args.run_dir) / "yamls"
     print(f"wrote {len(paths)} recipe(s) to {where}")
+    return 0
+
+
+def _cmd_eln(args: argparse.Namespace) -> int:
+    from MLM.eln import export_eln
+
+    if args.ids:
+        ids = list(args.ids)
+    else:
+        table = find(args.run_dir, n_layers=args.n_layers, passed_filter=True, max_atoms=args.max_atoms)
+        ids = list(table.sort_values("n_atoms", kind="stable")["id"])[:args.limit]
+    if not ids:
+        print("no structures match")
+        return 1
+    path = export_eln(args.run_dir, ids, args.out, interlayer_gap=args.gap, vacuum=args.vacuum, lammps=args.lammps,
+                      author=args.author, orcid=args.orcid, affiliation=args.affiliation, license_url=args.license)
+    print(f"wrote {len(ids)} structure(s) to {path} (import it in eLabFTW, Chemotion, Kadi4Mat, RSpace, ...)")
     return 0
 
 
@@ -157,6 +175,22 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--passed", choices=["yes", "no"])
     export.add_argument("--out", type=Path, default=None, help="directory (default: <run_dir>/yamls)")
     export.set_defaults(handler=_cmd_export)
+
+    eln = commands.add_parser("eln", help="export structures to an .eln file for electronic lab notebooks")
+    eln.add_argument("run_dir", type=Path)
+    eln.add_argument("ids", nargs="*", help="structure ids (default: the smallest that match the filters)")
+    eln.add_argument("--out", type=Path, required=True, help="archive to write (.eln)")
+    eln.add_argument("--n-layers", type=int)
+    eln.add_argument("--max-atoms", type=int)
+    eln.add_argument("--limit", type=int, default=50, help="most structures exported when filtering (default 50)")
+    eln.add_argument("--gap", type=float, default=3.0, help="interlayer gap in Å (default 3)")
+    eln.add_argument("--vacuum", type=float, default=20.0, help="vacuum along c in Å (default 20)")
+    eln.add_argument("--lammps", action="store_true", help="also include LAMMPS data files")
+    eln.add_argument("--author")
+    eln.add_argument("--orcid", help="the author's ORCID, e.g. 0000-0002-1825-0097")
+    eln.add_argument("--affiliation")
+    eln.add_argument("--license", help="licence URL, e.g. https://creativecommons.org/licenses/by/4.0/")
+    eln.set_defaults(handler=_cmd_eln)
 
     fetch = commands.add_parser("fetch", help="download a layer from an OPTIMADE database (mc2d, 2dmatpedia, ...)")
     fetch.add_argument("provider", help="mc2d, 2dmatpedia, or an OPTIMADE base URL")
