@@ -36,7 +36,7 @@ from typing import Any, Optional, Sequence
 import numpy as np
 import pandas as pd
 
-from MLM.build import build_atoms, default_search_dirs, write_structure
+from MLM.build import _build_from_run, build_atoms, default_out, default_search_dirs, write_built
 from MLM.checks import check_built, to_ase
 from MLM.index import find, get, lineage, load_index
 from MLM.search import (
@@ -805,18 +805,37 @@ class MLMApp:
             if self.use_poisson.value:
                 values = [row["poisson"].value for row in self.layer_rows]
                 poisson = values if len(values) == record.n_layers else None
-            paths = [write_structure(self.run_dir, record.id, fmt=fmt, interlayer_gap=self.gap.value,
-                                     vacuum=self.vacuum.value, shifts=shifts, poisson_ratios=poisson,
-                                     search_dirs=default_search_dirs(self.run_dir), check=False)
+            # Build once, check, write each format (as `mlm write` does).
+            search_dirs = default_search_dirs(self.run_dir)
+            built = _build_from_run(self.run_dir, record.id, self.gap.value, self.vacuum.value, search_dirs,
+                                    shifts, poisson)
+            report = check_built(built, search_dirs=search_dirs, symmetry=False, poisson_ratios=poisson)
+            folder = self.export_folder()
+            paths = [write_built(built, fmt, folder / default_out(self.run_dir, record.id, fmt).name)
                      for fmt in self.formats.value]
         except Exception as error:
             self.export_out.value = f"<p style='color:#c00'>⚠ {html.escape(str(error))}</p>"
             return []
         spec = self.run_dir / "stack_spec.yaml"
         links = [download_link(path) for path in paths] + ([download_link(spec)] if spec.exists() else [])
-        self.export_out.value = ("<p>" + "".join(links) + "</p><p><small>" +
+        if report.ok:
+            verdict = "<p style='color:#080'>✓ checks passed</p>"
+        else:
+            verdict = ("<p style='color:#c00'>⚠ written, but checks failed (e.g. layers too close: raise the gap):"
+                       f"</p><pre>{html.escape(str(report))}</pre>")
+        self.export_out.value = (verdict + "<p>" + "".join(links) + "</p><p><small>" +
                                  "<br>".join(html.escape(str(path)) for path in paths) + "</small></p>")
         return paths
+
+    def export_folder(self) -> Path:
+        """Where exported files go: the run's ``structures/`` for runs in the runs folder; for
+        other runs (the shipped examples) ``<runs>/exports/<run name>/``, so that the
+        repository's example files are never overwritten."""
+        assert self.run_dir is not None
+        run_dir, runs = self.run_dir.resolve(), self.runs_dir.resolve()
+        if runs in run_dir.parents:
+            return self.run_dir / "structures"
+        return self.runs_dir / "exports" / self.run_dir.name
 
 
 def launch(port: Optional[int] = None, open_browser: bool = True) -> int:

@@ -160,3 +160,25 @@ def test_old_index_without_new_columns_is_completed(tmp_path):
     assert list(load_index(run).columns) == list(INDEX_COLUMNS)
     filled = results_table(run, passed_only=False)
     assert filled.set_index("id").at["bto_3_22.62_36.87_015688", "n_atoms"] == 1365
+
+
+def test_export_from_a_shipped_example_leaves_it_untouched(tmp_path):
+    """Exports of runs outside the runs folder (the shipped examples) go to <runs>/exports/<run>/,
+    and the export message says whether the checks passed."""
+    import subprocess
+
+    app = MLMApp(root=REPO_ROOT, runs_dir=tmp_path)
+    app.run_select.value = "examples/graphene_5layer"
+    app.n_layers_select.value = 5
+    app.show_results()
+    app.select(app.candidates.options[0][1])
+    app.gap.value, app.formats.value = -2.5023, ("vasp", "lammps")
+    paths = app.export()
+    assert len(paths) == 2 and all(path.parent == tmp_path / "exports" / "graphene_5layer" for path in paths)
+    assert "checks passed" in app.export_out.value
+    app.gap.value = -5.0  # graphene sheets 0.85 Å apart
+    app.export()
+    assert "checks failed" in app.export_out.value and "too close" in app.export_out.value
+    changed = subprocess.run(["git", "status", "--porcelain", "examples/runs/graphene_5layer"], cwd=REPO_ROOT,
+                             capture_output=True, text=True).stdout
+    assert changed == ""
