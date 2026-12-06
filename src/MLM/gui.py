@@ -226,6 +226,7 @@ _CANDIDATE_COLUMNS = "{:>8}  {:>10}  {:<32}  {:>10}  {:>8}  {}"
 
 
 def candidate_header() -> str:
+    """The header line of the candidate list in the Results tab."""
     return _CANDIDATE_COLUMNS.format("atoms", "area (Å²)", "twists, layer 1→2 first (°)", "layer res", "strain %",
                                      "id")
 
@@ -485,6 +486,7 @@ class MLMApp:
             slider.value = tuple(value)
 
     def layer_values(self) -> list[dict[str, Any]]:
+        """The layers as entered in the Stack tab (POSCAR, label, strain limit, elastic constants)."""
         return [{"poscar": row["poscar"].value, "label": row["label"].value, "strain": row["strain"].value,
                  "young": row["young"].value or None, "poisson": row["poisson"].value or None}
                 for row in self.layer_rows]
@@ -508,6 +510,7 @@ class MLMApp:
                                 button, self.plan_out])
 
     def plan(self) -> Optional[pd.DataFrame]:
+        """Show the plan of the current job (Plan tab); None if the job is not valid yet."""
         try:
             table = plan_table(self.job())
         except Exception as error:
@@ -623,6 +626,7 @@ class MLMApp:
         return paths
 
     def refresh_runs(self, select: Optional[str] = None) -> None:
+        """Re-list the run directories in the Results tab (and select ``select`` if given)."""
         self._run_paths = self.run_paths()
         runs = list(self._run_paths)
         self.run_select.options = runs

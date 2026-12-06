@@ -29,12 +29,13 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 #: The documents the assistant knows, relative to the repository root.
-DOCUMENTS = ("README.md", "docs/TUTORIAL.md", "docs/DESIGN.md", "docs/IMPLEMENTATION_NOTES.md")
+DOCUMENTS = ("README.md", "docs/TUTORIAL.md", "docs/REFERENCE.md", "docs/DESIGN.md", "docs/IMPLEMENTATION_NOTES.md")
 DEFAULT_MODEL = "qwen2.5:3b"
 DEFAULT_HOST = "http://localhost:11434"
 #: Ranking weight of each source: the user-facing documents first (questions are mostly "how do
 #: I ..."), the implementation notes (how and why it was built) last.
-SOURCE_WEIGHT = {"mlm --help": 1.4, "docs/TUTORIAL.md": 1.3, "README.md": 1.2, "docs/DESIGN.md": 0.9,
+SOURCE_WEIGHT = {"mlm --help": 1.4, "docs/TUTORIAL.md": 1.3, "README.md": 1.2, "docs/REFERENCE.md": 1.0,
+                 "docs/DESIGN.md": 0.9,
                  "docs/IMPLEMENTATION_NOTES.md": 0.75}
 
 #: Longest section (words) given to the model as one piece; longer ones are split by paragraphs.
@@ -208,6 +209,7 @@ class Retriever:
         self.idf = {term: math.log(1 + (n - count + 0.5) / (count + 0.5)) for term, count in frequency.items()}
 
     def search(self, question: str, k: int = 5) -> list[tuple[float, Section]]:
+        """The ``k`` best (score, section) pairs for ``question``, best first."""
         query = tokens(question)
         scored = []
         for section, document, length in zip(self.sections, self.documents, self.lengths):
@@ -274,6 +276,7 @@ def check_command(command: str) -> Optional[str]:
 
 # --- the model -----------------------------------------------------------------------------------
 def prompt(question: str, sections: Sequence[Section]) -> list[dict[str, str]]:
+    """The chat messages sent to the model: the instructions, the sections and the question."""
     context = "\n\n".join(f"### [{s.name}]\n{s.text}" for s in sections)
     return [{"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": f"Documentation sections:\n\n{context}\n\nQuestion: {question}"}]

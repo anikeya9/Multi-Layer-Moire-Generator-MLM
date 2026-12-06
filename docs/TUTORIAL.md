@@ -616,6 +616,8 @@ After switching branch, reinstall (`pip install -e .` or `pip install -e ".[all]
 
 ## 4. Cheat sheet
 
+Every option of every command and function is listed in [REFERENCE.md](REFERENCE.md).
+
 ```bash
 mlm run SPEC.yaml [--dry-run] [--workers N] [--resume] [--index-format sqlite [--yaml-files]]
 mlm export RUN_DIR [ID ...] [--n-layers N] [--max-atoms N] [--passed yes] [--out DIR]

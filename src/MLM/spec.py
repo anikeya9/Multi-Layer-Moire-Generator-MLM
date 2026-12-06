@@ -10,6 +10,9 @@ loader on top of it, and the spec file is the reproducible record of a job::
       - {poscar: moire_structures/bto/bto_1-layer.vasp, material: bto}
       - {poscar: moire_structures/bto/bto_1-layer.vasp, material: bto}
       # optional per layer: strain: 1.0   (max strain in percent; see MLM.strain)
+      #                     young: 150.0, poisson: 0.3   (elastic constants: 2D Young's modulus
+      #                     in N/m and Poisson ratio; they decide how strain is shared and give
+      #                     each structure its strain energy, meV/Å²)
     search:
       default: {degmin: 1.0, degmax: 45.0, degstep: 0.01, dtol: 5.0e-4,
                 nmin: -10, nmax: 10, goodangles: [90.0]}

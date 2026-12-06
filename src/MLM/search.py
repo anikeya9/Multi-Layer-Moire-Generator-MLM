@@ -1433,6 +1433,9 @@ def build_stack(
       cap (DESIGN.md §10); passing a value raises ``NotImplementedError``.
     - ``spec`` is written as ``stack_spec.yaml``; by default one is generated from
       the arguments. Pass ``spec={}`` to skip writing it.
+    - ``search_dirs``: directories in which relative layer-file paths of the recipes are looked
+      for (besides the current directory), e.g. the repository root when running from ``dev/``.
+    - ``log``: where progress messages go (default ``print``; ``None`` for silence).
     - ``strain_limits``: maximum strain of each layer in **percent** (one value per
       layer, 0 = rigid; default: all rigid). A layer is strained only in the first
       search it takes part in, i.e. while it is still a single layer; blocks built in

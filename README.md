@@ -129,7 +129,7 @@ result = build_stack([bto] * 3, schedule, Filters(max_residual=1e-3), run_dir="r
 write_structure("runs/bto3", result.final[0].id, fmt="vasp")
 ```
 
-Step-by-step tutorial: [`docs/TUTORIAL.md`](docs/TUTORIAL.md).
+Step-by-step tutorial: [`docs/TUTORIAL.md`](docs/TUTORIAL.md). Every command, option and function: [`docs/REFERENCE.md`](docs/REFERENCE.md).
 
 ---
 

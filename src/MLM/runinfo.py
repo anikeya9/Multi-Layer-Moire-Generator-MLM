@@ -96,6 +96,7 @@ class RunInfo:
         self.write()
 
     def write(self) -> Path:
+        """Write ``run_info.yaml`` into the run directory and return its path."""
         path = Path(self.run_dir) / RUN_INFO_FILENAME
         with open(path, "w", encoding="utf-8") as handle:
             yaml.safe_dump(self.data, handle, sort_keys=False)
