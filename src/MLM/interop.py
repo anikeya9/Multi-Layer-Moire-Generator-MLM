@@ -25,6 +25,7 @@ from MLM.build import _build_from_run, default_search_dirs
 from MLM.checks import check_built, to_ase
 from MLM.structure import PathLike
 
+
 #: What is attached to every structure handed over (``Atoms.info`` / ``Structure.properties`` /
 #: job metadata), so that results can be matched to MLM records.
 def provenance(record: Any) -> dict[str, Any]:
@@ -91,7 +92,8 @@ def flow(run_dir: PathLike, structure_ids: Sequence[str], maker: Any, name: str 
     try:
         from jobflow import Flow
     except ImportError as error:  # pragma: no cover
-        raise ImportError("needs atomate2 / jobflow: pip install atomate2 (or pip install -e \".[atomate2]\")") from error
+        raise ImportError("needs atomate2 / jobflow: pip install atomate2 "
+                          "(or pip install -e \".[atomate2]\")") from error
     jobs = []
     for structure_id in structure_ids:
         built = built_structure(run_dir, structure_id, interlayer_gap, vacuum, **options)
