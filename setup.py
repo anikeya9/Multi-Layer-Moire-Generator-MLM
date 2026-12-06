@@ -28,6 +28,8 @@ setup(
         # the GUI runs in a Jupyter kernel (in a notebook, or as a web page through Voila)
         "gui": ["ipywidgets", "py3Dmol", "voila", "ipykernel"],
         "checks": ["spglib"],
+        # hand structures to pymatgen / atomate2 workflows (MLM.interop); large, so not in "all"
+        "atomate2": ["pymatgen", "atomate2"],
         "notebooks": ["jupyterlab", "ipykernel", "nbconvert"],
         "dev": ["pytest", "ruff", "mypy", "pre-commit", "nbconvert", "ipykernel"],
         # everything a user needs: `pip install -e ".[all]"`

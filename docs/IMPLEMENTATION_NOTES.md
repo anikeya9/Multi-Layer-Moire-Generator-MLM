@@ -1008,3 +1008,22 @@ nearest-neighbour distances unchanged, exact hexagonal lattice); bulk crystals a
 refused; a cell with the non-periodic axis first, rotated, with a slanted c and a layer split
 across the boundary; the query URL; `mlm fetch`. `MLM_NETWORK_TESTS=1` also queries the live
 databases.
+
+### 10.9 Step 9.2 — ASE, pymatgen and atomate2
+
+`MLM.interop` hands structures to other codes, built and checked exactly as `mlm write`
+builds them (`built_structure`; a failed check raises): `structure(run_dir, id, fmt="ase")` →
+`ase.Atoms` (`tags` = layer, `info` = provenance), `fmt="pymatgen"` → `Structure` (site property
+`layer`, `properties` = provenance), and `flow(run_dir, ids, maker)` → a jobflow `Flow` with one
+job of any atomate2 Maker per structure, its metadata the provenance (MLM id, number of layers,
+materials, interface twists, residuals), so that results can be matched to records. pymatgen
+and atomate2 are an optional extra (`pip install -e ".[atomate2]"`), not in `all` (~0.7 GB).
+
+atomate2's default relaxation (`RelaxMaker`) relaxes the cell (ISIF 3), the vacuum included;
+for stacked layers the tutorial (C4) shows ISIF 2 with a van der Waals correction.
+
+**Checks** (`tests/test_interop.py`; pymatgen/jobflow tests skipped where not installed): ASE
+atoms equal the built atoms (positions, cell, 14 atoms in each of the 5 layers, provenance);
+failed checks refused; the pymatgen structure equals them too; a flow of two structures with a
+stand-in Maker runs (`jobflow.run_locally`) and gives one result per structure (70 and 130
+atoms), its metadata the MLM ids.

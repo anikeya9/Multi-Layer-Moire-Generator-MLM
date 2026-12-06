@@ -519,6 +519,27 @@ The first line of the file records the database, entry id and URL. Bulk (3D) ent
 refused. A lattice that is hexagonal or square to within 1e-6 is made exactly so (atoms move
 by ~1e-7 Å), so that the exact searches above apply.
 
+### C4. Structures for ASE, pymatgen and atomate2
+
+```python
+from MLM.interop import structure, flow
+atoms = structure("runs/g5", some_id, interlayer_gap=3.0, vacuum=20.0)       # ase.Atoms
+pmg = structure("runs/g5", some_id, fmt="pymatgen", vacuum=20.0)             # pip install -e ".[atomate2]"
+```
+
+Structures are built and checked exactly as by `mlm write`; each atom carries its layer (ASE
+`tags`, pymatgen site property `layer`) and the structure its MLM id and interface twists.
+`flow(run_dir, ids, maker)` makes an atomate2/jobflow workflow with one job of any atomate2
+Maker per structure (job metadata: the MLM id). For stacked layers relax the positions only and
+add a van der Waals correction, e.g.:
+
+```python
+from atomate2.vasp.jobs.core import RelaxMaker
+from atomate2.vasp.sets.core import RelaxSetGenerator
+maker = RelaxMaker(input_set_generator=RelaxSetGenerator(user_incar_settings={"ISIF": 2, "IVDW": 12}))
+workflow = flow("runs/g5", ids, maker, vacuum=20.0)    # then jobflow.run_locally or jobflow-remote/FireWorks
+```
+
 ---
 
 ## 2. Moving between branches
@@ -584,6 +605,7 @@ on `with-straining` use `python -m MLM` instead of `mlm`.)
 | `load_index`, `find`, `get`, `get_many`, `lineage` | jump to structures |
 | `export_recipes(run_dir, ids)` | YAML files of an SQLite run, on demand (`algorithm-updates`) |
 | `optimade.search(provider, formula=)`, `optimade.write_layer(entry, path)` | layers from MC2D, 2DMatpedia, ... |
+| `interop.structure(run, id, fmt="ase"/"pymatgen")`, `interop.flow(run, ids, maker)` | structures for ASE, pymatgen, atomate2 |
 | `write_structure(run_dir, id, fmt=, shifts=, poisson_ratios=)`, `check_structure(...)` | build and check atoms |
 
 More detail: `docs/IMPLEMENTATION_NOTES.md` (API and measured numbers) and `docs/DESIGN.md`
