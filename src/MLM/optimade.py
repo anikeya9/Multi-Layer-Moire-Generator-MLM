@@ -174,9 +174,9 @@ def layer_atoms(attributes: dict[str, Any], vacuum: Optional[float] = None):
     # The layer may straddle the cell boundary along c: cut the periodic c direction at its
     # largest empty gap, so that the atoms form one contiguous slab.
     z = positions[:, 2] % stored_height
-    order = np.sort(z)
-    gaps = np.diff(np.r_[order, order[0] + stored_height])
-    cut = order[(int(np.argmax(gaps)) + 1) % len(order)]  # the lowest atom above the largest gap
+    heights = np.sort(z)
+    gaps = np.diff(np.r_[heights, heights[0] + stored_height])
+    cut = heights[(int(np.argmax(gaps)) + 1) % len(heights)]  # the lowest atom above the largest gap
     z = (z - cut) % stored_height
     positions[:, 2] = z
     thickness = float(z.max() - z.min())
